@@ -27,7 +27,7 @@ pub struct Signature {
 /// Byte representation of an owned signature, independent of its algorithm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SignatureEncoding {
-    /// Raw RSA, Ed25519 or ML-DSA signature bytes.
+    /// Raw RSA, EdDSA or ML-DSA signature bytes.
     Raw,
     /// DER SEQUENCE of unsigned r and s INTEGERs.
     Der,
@@ -188,7 +188,7 @@ fn reply(response: ResponseData, limit: usize) -> Result<SecretBytes, Error> {
 }
 /// Select, optionally authenticate, and sign one explicitly encoded input.
 /// PIN access places VERIFY next to GENERAL AUTHENTICATE. RSA returns raw signature
-/// bytes; ECDSA/SM2 encodings are structurally checked and can convert to DER or P1363. Ed25519
+/// bytes; ECDSA/SM2 encodings are structurally checked and can convert to DER or P1363. Ed25519/Ed448
 /// uses the message directly. No hashing/padding or automatic retry occurs.
 ///
 /// # Errors
@@ -225,8 +225,15 @@ pub(crate) fn prepare_sign(
         SignInput::Digest(bytes) if curve_len(algorithm).is_some() => {
             digest(algorithm, bytes.as_bytes())?
         }
-        SignInput::Message(bytes) if algorithm == Algorithm::Ed25519 && !bytes.is_empty() => {
-            if bytes.len() > MAX_ED25519_MESSAGE {
+        SignInput::Message(bytes)
+            if matches!(algorithm, Algorithm::Ed25519 | Algorithm::Ed448) && !bytes.is_empty() =>
+        {
+            let max_message = if algorithm == Algorithm::Ed448 {
+                544
+            } else {
+                MAX_ED25519_MESSAGE
+            };
+            if bytes.len() > max_message {
                 return Err(Error::new(ErrorKind::LimitExceeded));
             }
             bytes
@@ -263,8 +270,10 @@ pub(crate) fn parse_signature(
         ec_signature(bytes.as_bytes(), width)?;
     } else {
         let width = match algorithm {
+            Algorithm::Ed448 => 114,
             Algorithm::MlDsa44 => 2420,
             Algorithm::MlDsa65 => 3309,
+            Algorithm::MlDsa87 => 4627,
             _ => rsa_len(algorithm).unwrap_or(64),
         };
         if bytes.len() != width {
@@ -325,10 +334,11 @@ pub(crate) fn prepare_decrypt(
     })
 }
 
-/// Derive a raw ECDH/X25519 shared secret; no KDF is applied.
+/// Derive a raw ECDH, X25519 or X448 shared secret without a KDF.
 /// P-256/P-384/P-521/secp256k1 peers must be uncompressed SEC1 points on the named
-/// curve, checked with RustCrypto. X25519 takes exactly 32 RFC 7748 bytes. The owned result is
-/// wiped on drop; an all-zero X25519 shared secret is rejected.
+/// curve, checked with RustCrypto. X25519 and X448 take exactly 32 and 56
+/// RFC 7748 bytes respectively. All-zero Montgomery results fail. The owned
+/// secret is wiped on drop.
 ///
 /// # Errors
 /// Requires an evidenced ordinary asymmetric slot, algorithm and a valid peer.
@@ -394,7 +404,8 @@ pub(crate) fn prepare_derive(
             32
         }
         Algorithm::X25519 if peer.len() == 32 => 32,
-        Algorithm::X25519 => return Err(Error::new(ErrorKind::InvalidArgument)),
+        Algorithm::X448 if peer.len() == 56 => 56,
+        Algorithm::X25519 | Algorithm::X448 => return Err(Error::new(ErrorKind::InvalidArgument)),
         _ => return Err(Error::new(ErrorKind::UnsupportedAlgorithm)),
     };
     let command = command(profile, slot, algorithm, 0x85, &peer, options)?;
@@ -403,9 +414,9 @@ pub(crate) fn prepare_derive(
         if bytes.len() != width {
             return Err(invalid());
         }
-        if algorithm == Algorithm::X25519 {
+        if matches!(algorithm, Algorithm::X25519 | Algorithm::X448) {
             use subtle::ConstantTimeEq;
-            if bool::from(bytes.as_bytes().ct_eq(&[0; 32])) {
+            if bool::from(bytes.as_bytes().ct_eq(&[0; 56][..width])) {
                 return Err(invalid());
             }
         }
@@ -442,14 +453,14 @@ pub fn decapsulate(
 }
 
 /// Decapsulate with an explicitly selected card-held ML-KEM key.
-/// Takes ownership of 768 ciphertext bytes for ML-KEM-512 or 1088 for ML-KEM-768.
+/// Takes ownership of 768, 1088 or 1568 ciphertext bytes for ML-KEM-512, -768 or -1024.
 /// The result is a 32-byte shared secret in zeroized storage. Encapsulation,
 /// key derivation and application key confirmation remain with the caller.
 /// An invalid ciphertext can produce a secret through implicit rejection.
 ///
 /// # Errors
 /// Other algorithms and incorrect ciphertext lengths fail before I/O. An enabled,
-/// observed wire ID and a supported PIV slot are required. ML-KEM-512 requires
+/// observed wire ID and a supported PIV slot are required. ML-KEM-512/1024 require
 /// 4.0.x firmware. Card, budget and response errors propagate without replay.
 pub fn decapsulate_with_algorithm(
     profile: &DeviceProfile,
@@ -473,16 +484,22 @@ pub(crate) fn prepare_decapsulate(
     let width = match algorithm {
         Algorithm::MlKem512 => 768,
         Algorithm::MlKem768 => 1088,
+        Algorithm::MlKem1024 => 1568,
         _ => return Err(Error::new(ErrorKind::UnsupportedAlgorithm)),
     };
     if ciphertext.len() != width {
         return Err(Error::new(ErrorKind::InvalidArgument));
     }
+    let ciphertext_tag = if profile.piv_uses_new_pqc_tags() {
+        0x86
+    } else {
+        0x81
+    };
     let command = command(
         profile,
         slot,
         algorithm,
-        0x81,
+        ciphertext_tag,
         ciphertext.as_bytes(),
         options,
     )?;

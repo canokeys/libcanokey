@@ -9,6 +9,7 @@ use canokey_protocol::{
     SecretReference,
 };
 use std::collections::VecDeque;
+use subtle::ConstantTimeEq;
 fn argument() -> Error {
     Error::new(ErrorKind::InvalidArgument)
 }
@@ -250,7 +251,7 @@ enum Stage {
     Acknowledge,
     Target,
 }
-/// Construct an OpenPGP operation for audited firmware 1.3–3.1.0, owning inputs.
+/// Construct an OpenPGP operation on evidenced firmware, owning inputs.
 /// Separate gates cover UIF, FA, retry reset, algorithm generation and short
 /// digests. Older final APDUs carry explicit Le. GET DATA results retain their
 /// original framing; use the profile-aware field parsers for historical responses.
@@ -454,7 +455,8 @@ impl OpenPgp {
                 Outcome::Bytes(bytes)
             }
             Request::Derive(a, _) => {
-                let bytes = if *a != Algorithm::X25519
+                let montgomery = keys::montgomery_len(*a);
+                let bytes = if montgomery.is_none()
                     && self
                         .profile
                         .capability(Capability::OpenPgpBareAgreement)
@@ -469,8 +471,11 @@ impl OpenPgp {
                 } else {
                     bytes
                 };
-                if bytes.len() != canokey_key::curve_len(*a).unwrap_or(32)
-                    || *a == Algorithm::X25519 && bytes.as_bytes().iter().all(|b| *b == 0)
+                let width = montgomery
+                    .or_else(|| canokey_key::curve_len(*a))
+                    .ok_or_else(invalid)?;
+                if bytes.len() != width
+                    || montgomery.is_some() && bool::from(bytes.as_bytes().ct_eq(&[0; 56][..width]))
                 {
                     return Err(invalid());
                 }

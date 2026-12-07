@@ -4,7 +4,7 @@ use canokey_protocol::{
     tlv::{Tag, TlvLimits, TlvReader, TlvWriter},
     Error, ErrorKind, SecretBytes,
 };
-pub(crate) const ALGORITHMS: [Algorithm; 9] = [
+pub(crate) const ALGORITHMS: [Algorithm; 11] = [
     Algorithm::Rsa2048,
     Algorithm::Rsa3072,
     Algorithm::Rsa4096,
@@ -14,11 +14,13 @@ pub(crate) const ALGORITHMS: [Algorithm; 9] = [
     Algorithm::Secp256k1,
     Algorithm::Ed25519,
     Algorithm::X25519,
+    Algorithm::Ed448,
+    Algorithm::X448,
 ];
 pub(crate) fn attributes(slot: Slot, a: Algorithm) -> Result<Vec<u8>, Error> {
     if !ALGORITHMS.contains(&a)
-        || slot == Slot::Decryption && a == Algorithm::Ed25519
-        || slot != Slot::Decryption && a == Algorithm::X25519
+        || slot == Slot::Decryption && matches!(a, Algorithm::Ed25519 | Algorithm::Ed448)
+        || slot != Slot::Decryption && montgomery_len(a).is_some()
     {
         return Err(Error::new(ErrorKind::UnsupportedAlgorithm));
     }
@@ -27,7 +29,7 @@ pub(crate) fn attributes(slot: Slot, a: Algorithm) -> Result<Vec<u8>, Error> {
     }
     let mut v = vec![if slot == Slot::Decryption {
         0x12
-    } else if a == Algorithm::Ed25519 {
+    } else if matches!(a, Algorithm::Ed25519 | Algorithm::Ed448) {
         0x16
     } else {
         0x13
@@ -39,6 +41,8 @@ pub(crate) fn attributes(slot: Slot, a: Algorithm) -> Result<Vec<u8>, Error> {
         Algorithm::Secp256k1 => &[0x2b, 0x81, 4, 0, 10],
         Algorithm::Ed25519 => &[0x2b, 6, 1, 4, 1, 0xda, 0x47, 15, 1],
         Algorithm::X25519 => &[0x2b, 6, 1, 4, 1, 0x97, 0x55, 1, 5, 1],
+        Algorithm::Ed448 => &[0x2b, 0x65, 0x71],
+        Algorithm::X448 => &[0x2b, 0x65, 0x6f],
         _ => return Err(invalid()),
     });
     Ok(v)
@@ -118,10 +122,10 @@ pub(crate) fn import(slot: Slot, a: Algorithm, key: &PrivateKey) -> Result<Secre
         }
         PrivateKey::Ec(bytes) => {
             let n = curve_len(a)
-                .or_else(|| {
-                    [Algorithm::Ed25519, Algorithm::X25519]
-                        .contains(&a)
-                        .then_some(32)
+                .or_else(|| match a {
+                    Algorithm::Ed25519 => Some(32),
+                    Algorithm::Ed448 => Some(57),
+                    _ => montgomery_len(a),
                 })
                 .ok_or_else(|| Error::new(ErrorKind::InvalidArgument))?;
             if bytes.len() != n {
@@ -145,20 +149,31 @@ pub(crate) fn sign_input(a: Algorithm, bytes: &[u8]) -> Result<(), Error> {
         .map(|n| n * 2 / 5)
         .or_else(|| curve_len(a))
         .unwrap_or(255);
-    if bytes.len() > max {
+    if bytes.len() > max || a == Algorithm::Ed448 && bytes.is_empty() {
         return Err(Error::new(ErrorKind::InvalidArgument));
     }
     Ok(())
 }
 pub(crate) fn signature_len(a: Algorithm) -> usize {
-    rsa_len(a).unwrap_or_else(|| curve_len(a).map_or(64, |n| 2 * n))
+    if a == Algorithm::Ed448 {
+        114
+    } else {
+        rsa_len(a).unwrap_or_else(|| curve_len(a).map_or(64, |n| 2 * n))
+    }
+}
+pub(crate) fn montgomery_len(a: Algorithm) -> Option<usize> {
+    match a {
+        Algorithm::X25519 => Some(32),
+        Algorithm::X448 => Some(56),
+        _ => None,
+    }
 }
 pub(crate) fn derive_input(a: Algorithm, bytes: &[u8]) -> Result<SecretBytes, Error> {
     attributes(Slot::Decryption, a)?;
     let valid = if let Some(n) = curve_len(a) {
         bytes.len() == 1 + 2 * n && bytes.first() == Some(&4)
     } else {
-        a == Algorithm::X25519 && bytes.len() == 32
+        montgomery_len(a) == Some(bytes.len())
     };
     if !valid {
         return Err(Error::new(ErrorKind::InvalidArgument));

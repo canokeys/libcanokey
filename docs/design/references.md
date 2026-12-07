@@ -377,16 +377,15 @@ and PIV extension enablement still require device observations. This is source
 and offline-transcript evidence: USB/IP execution, physical NFC/touch, persistence,
 and consumer integration were not verified; no physical device was accessed.
 
-## Firmware 4.0 post-quantum parameter sets
+## Firmware 4.0 PQC and Curve448
 
-Rust firmware 4.0 defines the twelve-byte PIV EE map and reserves 03 even
-when extensions are disabled. Its PIV applet requires short APDUs.
-[Rust PIV contract](https://github.com/canokeys/canokey-core/blob/17a7e6ba7abcdc267df7115ed2efecb4747791ad/docs/applets/piv.md)
-· [Rust map validation](https://github.com/canokeys/canokey-core/blob/17a7e6ba7abcdc267df7115ed2efecb4747791ad/crates/core/src/applets/piv/repository.rs)
+The 3.1.x C fixtures pin the ten-byte PIV map, tag 86 public keys and tag 81
+ML-KEM-768 requests. [3.1.x PIV transcripts](https://github.com/canokeys/canokey-core/blob/9b1f97246c9d31d3b171db2470c7234f061f130f/test/test_piv.c)
 
-The C reference fixtures pin the PQ generation, import, metadata, signing and
-decapsulation encodings. The FIDO getInfo generator adds ML-DSA-44 to
-builds with unrestricted algorithms.
-[PIV configuration](https://github.com/canokeys/canokey-core/blob/a44d25d8fb16622a211d1813daade6f70570cef9/include/piv.h)
-· [PIV transcripts](https://github.com/canokeys/canokey-core/blob/a44d25d8fb16622a211d1813daade6f70570cef9/test/test_piv.c)
-· [CTAP getInfo generator](https://github.com/canokeys/canokey-core/blob/a44d25d8fb16622a211d1813daade6f70570cef9/scripts/gen_ctap_get_info.py)
+Rust firmware 4.0 defines the sixteen-byte map, new PIV PQC tags, ML-DSA
+context/external μ and Curve448. PIV requires short APDUs. The same commit
+defines Ed448 and ES384 COSE keys, ML-DSA-87 FIDO streaming, and Ed448/X448
+OpenPGP attributes. [PIV](https://github.com/canokeys/canokey-core/blob/026d0cdcba291679a5b6a251a465ff8fe6c60a63/docs/applets/piv.md)
+· [PIV map validation](https://github.com/canokeys/canokey-core/blob/026d0cdcba291679a5b6a251a465ff8fe6c60a63/crates/core/src/applets/piv/repository.rs)
+· [FIDO](https://github.com/canokeys/canokey-core/blob/026d0cdcba291679a5b6a251a465ff8fe6c60a63/docs/applets/ctap.md)
+· [OpenPGP](https://github.com/canokeys/canokey-core/blob/026d0cdcba291679a5b6a251a465ff8fe6c60a63/docs/applets/openpgp.md)

@@ -309,6 +309,42 @@ fn cose_parses_ed25519() {
 }
 
 #[test]
+fn cose_round_trips_ed448_and_es384_and_checks_public_fields() {
+    for (encoded, key) in [
+        (
+            [0xa4, 1, 1, 3, 0x38, 0x34, 0x20, 7, 0x21, 0x58, 57],
+            CoseKey::Ed448 { x: [0x33; 57] },
+        ),
+        (
+            [0xa5, 1, 2, 3, 0x38, 0x22, 0x20, 2, 0x21, 0x58, 48],
+            CoseKey::P384 {
+                x: [0x33; 48],
+                y: [0x44; 48],
+            },
+        ),
+    ] {
+        let mut wire = encoded.to_vec();
+        if matches!(key, CoseKey::Ed448 { .. }) {
+            wire.extend([0x33; 57]);
+        } else {
+            wire.extend([0x33; 48]);
+            wire.extend([0x22, 0x58, 48]);
+            wire.extend([0x44; 48]);
+        }
+        assert_eq!(cbor::encode(&key.to_value()).unwrap(), wire);
+        assert_eq!(
+            CoseKey::from_value(&cbor::parse(&wire).unwrap()).unwrap(),
+            key
+        );
+        let Value::Map(mut fields) = key.to_value() else {
+            panic!()
+        };
+        fields.push((Value::from_int(-4), Value::Bytes(vec![0])));
+        assert!(CoseKey::from_value(&Value::Map(fields)).is_err());
+    }
+}
+
+#[test]
 fn cose_parses_ml_dsa() {
     let cases = [
         (-48, CoseAlgorithm::MlDsa44, 1312),

@@ -98,6 +98,23 @@ pub fn finish_err<T>(op: &mut Operation<T>, payload: &[u8]) -> Error {
     op.advance(&reply).unwrap_err()
 }
 
+/// Feed a complete CTAP reply, including its status byte, via ISO continuation.
+#[allow(dead_code)]
+pub fn feed_ctap_chunks<T>(op: &mut canokey_protocol::Operation<T>, reply: &[u8]) {
+    let mut chunks = reply.chunks(256).peekable();
+    while let Some(chunk) = chunks.next() {
+        let mut response = chunk.to_vec();
+        if chunks.peek().is_some() {
+            response.extend([0x61, 0]);
+            assert_eq!(op.advance(&response).unwrap(), Step::Exchange);
+            assert_eq!(op.command().unwrap().as_bytes(), hex("80c0000000"));
+        } else {
+            response.extend([0x90, 0]);
+            assert_eq!(op.advance(&response).unwrap(), Step::Done);
+        }
+    }
+}
+
 /// Establish a pin/UV session for `protocol` against the fixture peer key.
 #[cfg(feature = "clientpin")]
 #[allow(dead_code)]

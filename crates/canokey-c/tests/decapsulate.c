@@ -21,28 +21,30 @@ static cnk_profile_t *profile(int modern) {
     feed(op, ok, sizeof(ok));
     const uint8_t version[] = {5,7,0,0x90,0}; feed(op, version, sizeof(version));
     const uint8_t config[] = {1,0xe0,5,0x16,0xe1,0x53,0x54,0x55,0x56,0x57,0x90,0};
-    const uint8_t config4[] = {1,0xe0,5,0x16,0xe1,0x53,0x54,0x55,0x56,0x57,0xd4,0xd5,0x90,0};
+    const uint8_t config4[] = {1,0xe0,5,0x16,0xe1,0x53,0x15,0x54,0xe3,0xe6,0xe2,0xe5,0xe8,0xe9,0xe4,0xe7,0x90,0};
     feed(op, modern ? config4 : config, modern ? sizeof(config4) : sizeof(config));
     cnk_profile_t *result = NULL;
     assert(cnk_operation_take_profile(op, &result) == CNK_OK);
     cnk_operation_free(op);
     return result;
 }
-static void complete(cnk_operation_t *op, int small) {
+static void complete(cnk_operation_t *op, uint8_t id, uint8_t tag, size_t ciphertext_len) {
     uint32_t step = 0;
     assert(cnk_operation_start(op, &step, NULL) == CNK_OK);
     feed(op, ok, sizeof(ok));
-    uint8_t payload[1098] = {0x7c,0x82,4,0x46,0x82,0,0x81,0x82,4,0x40};
-    size_t payload_len = small ? 778 : sizeof(payload);
-    if(small) {
-        payload[2] = 3; payload[3] = 6; payload[8] = 3; payload[9] = 0;
-    }
+    size_t payload_len = ciphertext_len + 10;
+    size_t body_len = ciphertext_len + 6;
+    uint8_t payload[1578] = {
+        0x7c, 0x82, (uint8_t)(body_len >> 8), (uint8_t)body_len, 0x82, 0, tag, 0x82,
+        (uint8_t)(ciphertext_len >> 8), (uint8_t)ciphertext_len,
+    };
+    assert(payload_len <= sizeof(payload));
     memset(payload + 10, 0x42, payload_len - 10);
     for(size_t offset = 0; offset < payload_len;) {
         size_t n = payload_len - offset;
         if(n > 255) n = 255;
         int last = offset + n == payload_len;
-        uint8_t expected[260] = {last ? 0 : 0x10, 0x87, small ? 0xd5 : 0x57, 0x9d, (uint8_t)n};
+        uint8_t expected[260] = {last ? 0 : 0x10, 0x87, id, 0x9d, (uint8_t)n};
         memcpy(expected + 5, payload + offset, n);
         uint8_t actual[260]; size_t length = sizeof(actual);
         assert(cnk_operation_command(op, actual, &length) == CNK_OK && length == n + 5);
@@ -78,7 +80,8 @@ int main(void) {
     cnk_profile_free(p); memset(ciphertext, 0, sizeof(ciphertext)); memset(&request, 0, sizeof(request));
     size_t length = 0;
     assert(cnk_operation_result_copy_bytes(single, NULL, &length) == CNK_INVALID_STATE);
-    complete(single, 0); complete(batch, 0);
+    complete(single, 0x57, 0x81, 1088);
+    complete(batch, 0x57, 0x81, 1088);
     uint32_t kind = 0;
     assert(cnk_operation_result_kind(single, &kind) == CNK_OK && kind == CNK_RESULT_OBJECT);
     assert(cnk_operation_result_copy_bytes(single, NULL, &length) == CNK_OK && length == 32);
@@ -97,9 +100,13 @@ int main(void) {
     assert(cnk_profile_piv_capabilities(p, &caps) == CNK_OK);
     assert(caps.algorithms & (1u << CNK_ALGORITHM_MLDSA44));
     assert(caps.algorithms & (1u << CNK_ALGORITHM_MLKEM512));
+    assert(caps.algorithms & (1u << CNK_ALGORITHM_MLDSA87));
+    assert(caps.algorithms & (1u << CNK_ALGORITHM_MLKEM1024));
+    assert(caps.algorithms & (1u << CNK_ALGORITHM_ED448));
+    assert(caps.algorithms & (1u << CNK_ALGORITHM_X448));
     cnk_operation_t *sign = NULL;
-    assert(cnk_piv_sign_streaming_new(p, 0x9c, CNK_STREAM_MLDSA44, NULL, 0,
-                                     NULL, 0, NULL, NULL, &sign, NULL) == CNK_OK);
+    assert(cnk_piv_sign_streaming_new(p, 0x9c, CNK_STREAM_MLDSA87_CONTEXT, NULL, 0,
+                                     (const uint8_t *)"a", 1, NULL, NULL, &sign, NULL) == CNK_OK);
     assert(cnk_operation_cancel(sign) == CNK_OK);
     cnk_operation_free(sign);
     memset(ciphertext, 0x42, sizeof(ciphertext));
@@ -115,10 +122,18 @@ int main(void) {
     request.data = ciphertext;
     request.data_len = 768;
     assert(cnk_piv_batch_new(p, &request, 1, NULL, &batch, NULL) == CNK_OK);
+    cnk_operation_t *large = NULL;
+    uint8_t large_ciphertext[1568];
+    memset(large_ciphertext, 0x42, sizeof(large_ciphertext));
+    assert(cnk_piv_decapsulate_with_algorithm_new(p, 0x9d, CNK_ALGORITHM_MLKEM1024,
+            large_ciphertext, sizeof(large_ciphertext), NULL, NULL, &large, NULL) == CNK_OK);
     cnk_profile_free(p);
     memset(ciphertext, 0, sizeof(ciphertext));
-    complete(single, 1);
-    complete(batch, 1);
+    memset(large_ciphertext, 0, sizeof(large_ciphertext));
+    complete(single, 0xe5, 0x86, 768);
+    complete(batch, 0xe5, 0x86, 768);
+    complete(large, 0xe7, 0x86, 1568);
+    cnk_operation_free(large);
     length = 0;
     assert(cnk_operation_result_copy_bytes(single, NULL, &length) == CNK_OK && length == 32);
     length = sizeof(result);

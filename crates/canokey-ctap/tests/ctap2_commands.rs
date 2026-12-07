@@ -12,7 +12,7 @@ use canokey_protocol::{ErrorKind, ExchangeOptions, OperationOptions, Phase, Step
 
 mod support;
 
-use support::{assert_command, begin, hex};
+use support::{assert_command, begin, feed_ctap_chunks, hex};
 
 const AAGUID: &str = "244eb29ee0904e4981fe1f20f8d3b8f4";
 
@@ -148,14 +148,17 @@ fn get_info_missing_versions_rejected() {
 }
 
 #[test]
-fn firmware_4_0_advertises_mldsa44_and_chains_its_fido_responses() {
+fn firmware_4_0_advertises_mldsa87_and_chains_its_fido_responses() {
     let mut info = get_info(OperationOptions::default()).unwrap();
     begin(&mut info);
     assert_command(&info, &[0x04]);
     let reply = hex(&format!(
         "00 a4 01 81 684649444f5f325f33 03 50 {AAGUID}
-         0a 82 a263616c67383064747970656a7075626c69632d6b6579
+         0a 85 a263616c67383064747970656a7075626c69632d6b6579
                a263616c67382f64747970656a7075626c69632d6b6579
+               a263616c67383164747970656a7075626c69632d6b6579
+               a263616c67383464747970656a7075626c69632d6b6579
+               a263616c67382264747970656a7075626c69632d6b6579
          0e 1a00040000"
     ));
     feed_ctap_chunks(&mut info, &reply);
@@ -167,22 +170,28 @@ fn firmware_4_0_advertises_mldsa44_and_chains_its_fido_responses() {
             .iter()
             .map(|p| p.algorithm())
             .collect::<Vec<_>>(),
-        [CoseAlgorithm::MlDsa65, CoseAlgorithm::MlDsa44]
+        [
+            CoseAlgorithm::MlDsa65,
+            CoseAlgorithm::MlDsa44,
+            CoseAlgorithm::MlDsa87,
+            CoseAlgorithm::Ed448,
+            CoseAlgorithm::Es384
+        ]
     );
 
     let mut params = make_credential_params();
-    params.pub_key_cred_params = vec![CoseAlgorithm::MlDsa44];
+    params.pub_key_cred_params = vec![CoseAlgorithm::MlDsa87];
     let mut make = make_credential(params, OperationOptions::default()).unwrap();
     begin(&mut make);
     assert_command(
         &make,
-        &make_credential_message("81 a263616c67382f64747970656a7075626c69632d6b6579"),
+        &make_credential_message("81 a263616c67383164747970656a7075626c69632d6b6579"),
     );
     let mut auth_data = vec![0x11; 32];
     auth_data.extend(hex(&format!(
-        "41 00000000 {AAGUID} 0004 01020304 a3 0107 03382f 20590520"
+        "41 00000000 {AAGUID} 0004 01020304 a3 0107 033831 20590a20"
     )));
-    auth_data.extend([0x42; 1312]);
+    auth_data.extend([0x42; 2592]);
     let mut reply = hex("00 a3 01 646e6f6e65 02 59");
     reply.extend((auth_data.len() as u16).to_be_bytes());
     reply.extend(auth_data);
@@ -196,8 +205,8 @@ fn firmware_4_0_advertises_mldsa44_and_chains_its_fido_responses() {
             .unwrap()
             .credential_public_key(),
         &CoseKey::MlDsa {
-            algorithm: CoseAlgorithm::MlDsa44,
-            public: vec![0x42; 1312]
+            algorithm: CoseAlgorithm::MlDsa87,
+            public: vec![0x42; 2592]
         }
     );
 
@@ -207,28 +216,13 @@ fn firmware_4_0_advertises_mldsa44_and_chains_its_fido_responses() {
     let mut reply =
         hex("00 a3 01 a262696448eeeeeeeeeeeeeeee64747970656a7075626c69632d6b6579 02 5825");
     reply.extend(assertion_auth_data());
-    reply.extend(hex("03 590974"));
-    reply.extend([0x77; 2420]);
+    reply.extend(hex("03 591213"));
+    reply.extend([0x77; 4627]);
     feed_ctap_chunks(&mut assertion, &reply);
     assert_eq!(
         assertion.take_result().unwrap().signature().as_bytes(),
-        &[0x77; 2420]
+        &[0x77; 4627]
     );
-}
-
-fn feed_ctap_chunks<T>(op: &mut canokey_protocol::Operation<T>, reply: &[u8]) {
-    let mut chunks = reply.chunks(256).peekable();
-    while let Some(chunk) = chunks.next() {
-        let mut response = chunk.to_vec();
-        if chunks.peek().is_some() {
-            response.extend([0x61, 0]);
-            assert_eq!(op.advance(&response).unwrap(), Step::Exchange);
-            assert_eq!(op.command().unwrap().as_bytes(), hex("80c0000000"));
-        } else {
-            response.extend([0x90, 0]);
-            assert_eq!(op.advance(&response).unwrap(), Step::Done);
-        }
-    }
 }
 
 // ----------------------------------------------------- make_credential ----

@@ -183,6 +183,7 @@ dependencies = [
  "canokey-compat",
  "canokey-key",
  "canokey-protocol",
+ "subtle",
 ]
 
 [[package]]

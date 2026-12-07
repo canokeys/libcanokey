@@ -16,3 +16,4 @@ readme = "README.md"
 canokey-protocol.workspace = true
 canokey-compat.workspace = true
 canokey-key.workspace = true
+subtle = { version = "2.6", default-features = false }

@@ -13,7 +13,8 @@ pub fn profile(version: &str) -> DeviceProfile {
 pub fn profile_4_0() -> DeviceProfile {
     let mut o = DeviceObservations::new(b"4.0.0".to_vec());
     o.piv_version = Some(PivApplicationVersion([5, 7, 0]));
-    o.algorithm_config = Some(AlgorithmConfig::parse(&hex("01e00516e15354555657d4d5")).unwrap());
+    o.algorithm_config =
+        Some(AlgorithmConfig::parse(&hex("01e00516e1531554e3e6e2e5e8e9e4e7")).unwrap());
     DeviceProfile::from_observations(o).unwrap()
 }
 #[allow(dead_code)]

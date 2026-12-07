@@ -2,19 +2,38 @@
 use crate::*;
 use canokey_protocol::{operation::Continuation, tlv::TlvWriter};
 
-/// Owned full-message signing request. Empty messages are supported in all modes.
-/// No host prehash or context substitution occurs; firmware generates signing randomness.
+/// Owned signing input. All message modes accept empty messages.
+/// Firmware generates signing randomness.
 #[derive(Debug)]
 pub enum StreamingSignInput {
-    /// Pure ML-DSA-65 with an empty context. Nonempty context and HashML-DSA are
-    /// not representable because the evidenced firmware hardcodes the empty context.
+    /// Pure ML-DSA-65 with an empty context.
     MlDsa65(SecretBytes),
     /// Pure ML-DSA-44 with an empty context on 4.0.x firmware.
     /// The owned bytes are the full message, including an empty message.
     MlDsa44(SecretBytes),
+    /// Pure ML-DSA-87 with an empty context on 4.0.x firmware.
+    MlDsa87(SecretBytes),
+    /// Pure ML-DSA with an explicit context on 4.0.x firmware.
+    MlDsaWithContext {
+        /// ML-DSA-44, ML-DSA-65 or ML-DSA-87.
+        algorithm: Algorithm,
+        /// Full message.
+        message: SecretBytes,
+        /// Application context of up to 255 bytes.
+        context: Vec<u8>,
+    },
+    /// Sign an externally computed FIPS 204 message representative on 4.0.x.
+    MlDsaExternalMu {
+        /// ML-DSA-44, ML-DSA-65 or ML-DSA-87.
+        algorithm: Algorithm,
+        /// Exactly 64 bytes of μ, computed by the caller.
+        mu: SecretBytes,
+    },
     /// Randomized Ed25519 using firmware's explicit FF mode. Signatures verify as
     /// Ed25519 but are not deterministic. This is not Ed25519ph or Ed25519ctx.
     Ed25519Randomized(SecretBytes),
+    /// Pure Ed448 with an empty context and a randomized nonce on 4.0.x.
+    Ed448Randomized(SecretBytes),
     /// SM2: firmware computes SM3(ZA || message) using the selected key and ID.
     Sm2 {
         /// Full message, including an empty message.
@@ -30,28 +49,41 @@ impl StreamingSignInput {
         match self {
             Self::MlDsa65(_) => Algorithm::MlDsa65,
             Self::MlDsa44(_) => Algorithm::MlDsa44,
+            Self::MlDsa87(_) => Algorithm::MlDsa87,
+            Self::MlDsaWithContext { algorithm, .. } | Self::MlDsaExternalMu { algorithm, .. } => {
+                *algorithm
+            }
             Self::Ed25519Randomized(_) => Algorithm::Ed25519,
+            Self::Ed448Randomized(_) => Algorithm::Ed448,
             Self::Sm2 { .. } => Algorithm::Sm2,
         }
     }
     pub(crate) fn input_len(&self) -> usize {
         match self {
-            Self::MlDsa44(m) | Self::MlDsa65(m) | Self::Ed25519Randomized(m) => m.len(),
+            Self::MlDsa44(m)
+            | Self::MlDsa65(m)
+            | Self::MlDsa87(m)
+            | Self::Ed25519Randomized(m)
+            | Self::Ed448Randomized(m) => m.len(),
+            Self::MlDsaWithContext {
+                message, context, ..
+            } => message.len().saturating_add(context.len()),
+            Self::MlDsaExternalMu { mu, .. } => mu.len(),
             Self::Sm2 { message, user_id } => message
                 .len()
                 .saturating_add(user_id.as_ref().map_or(0, Vec::len)),
         }
     }
 }
-/// Sign a complete owned message using an explicitly selected streaming mode.
+/// Sign an owned message or external ML-DSA representative using an explicit mode.
 /// Selects PIV, applies Access once, and streams the message under that selection.
 /// SM2 always starts with a chained prefix, even for empty/small messages. Results
-/// retain raw ML-DSA/Ed25519 or P1363 SM2 encoding, with EC conversion getters.
+/// retain raw ML-DSA/EdDSA or P1363 SM2 encoding, with EC conversion getters.
 ///
 /// # Errors
-/// Requires evidenced 3.1.x/4.0.x firmware (4.0.x for ML-DSA-44) and observed
-/// enabled algorithm IDs. Invalid
-/// SM2 IDs, host budgets or a TLV body larger than 65535 bytes fail before SELECT.
+/// Requires evidenced firmware and observed enabled algorithm IDs. Invalid
+/// SM2 IDs, ML-DSA input formats, host budgets or a TLV body larger than
+/// 65535 bytes fail before SELECT. ML-DSA context and external μ require 4.0.x.
 /// Intermediate acknowledgements must be empty 9000; failures/cancellation stop
 /// without replay. Cancellation is local; the caller must isolate/drain pending I/O.
 pub fn sign_streaming(
@@ -99,7 +131,7 @@ pub(crate) fn prepare_sign_streaming(
     let algorithm = input.algorithm();
     profile.streaming_signing_support(algorithm).require()?;
     let id = keys::key_id(profile, slot, algorithm)?;
-    let id = if algorithm == Algorithm::Ed25519 {
+    let id = if matches!(algorithm, Algorithm::Ed25519 | Algorithm::Ed448) {
         0xff
     } else {
         id
@@ -107,21 +139,43 @@ pub(crate) fn prepare_sign_streaming(
     if input.input_len() > options.limits.max_input_bytes.min(MAX_STREAMING_MESSAGE) {
         return Err(Error::new(ErrorKind::LimitExceeded));
     }
-    let (message, user_id) = match input {
-        StreamingSignInput::MlDsa44(m)
-        | StreamingSignInput::MlDsa65(m)
-        | StreamingSignInput::Ed25519Randomized(m) => (m, None),
-        StreamingSignInput::Sm2 { message, user_id } => (message, user_id),
-    };
     let mut inner = TlvWriter::new(options.limits.max_input_bytes.min(65535));
-    if let Some(id) = user_id {
+    if let StreamingSignInput::Sm2 {
+        user_id: Some(id), ..
+    } = &input
+    {
         if id.is_empty() || id.len() > 32 {
             return Err(Error::new(ErrorKind::InvalidArgument));
         }
-        inner.push(Tag::from_bytes(&[0x80])?, &id)?;
+        inner.push(Tag::from_bytes(&[0x80])?, id)?;
     }
     inner.push(Tag::from_bytes(&[0x82])?, &[])?;
-    inner.push(Tag::from_bytes(&[0x81])?, message.as_bytes())?;
+    let (tag, input) = match input {
+        StreamingSignInput::MlDsa44(message)
+        | StreamingSignInput::MlDsa65(message)
+        | StreamingSignInput::MlDsa87(message)
+        | StreamingSignInput::Ed25519Randomized(message)
+        | StreamingSignInput::Ed448Randomized(message)
+        | StreamingSignInput::Sm2 { message, .. } => (0x81, message),
+        StreamingSignInput::MlDsaWithContext {
+            message, context, ..
+        } => {
+            check_mldsa_mode(profile, algorithm)?;
+            if context.len() > 255 {
+                return Err(Error::new(ErrorKind::InvalidArgument));
+            }
+            inner.push(Tag::from_bytes(&[0x87])?, &context)?;
+            (0x81, message)
+        }
+        StreamingSignInput::MlDsaExternalMu { mu, .. } => {
+            check_mldsa_mode(profile, algorithm)?;
+            if mu.len() != 64 {
+                return Err(Error::new(ErrorKind::InvalidArgument));
+            }
+            (0x88, mu)
+        }
+    };
+    inner.push(Tag::from_bytes(&[tag])?, input.as_bytes())?;
     let mut outer = TlvWriter::new(options.limits.max_input_bytes);
     outer.push(Tag::from_bytes(&[0x7c])?, inner.into_bytes().as_bytes())?;
     let bytes = outer.into_bytes();
@@ -164,4 +218,17 @@ pub(crate) fn prepare_sign_streaming(
             )
         })?,
     })
+}
+
+fn check_mldsa_mode(profile: &DeviceProfile, algorithm: Algorithm) -> Result<(), Error> {
+    if !matches!(
+        algorithm,
+        Algorithm::MlDsa44 | Algorithm::MlDsa65 | Algorithm::MlDsa87
+    ) {
+        return Err(Error::new(ErrorKind::UnsupportedAlgorithm));
+    }
+    if !profile.piv_uses_new_pqc_tags() {
+        return Err(Error::new(ErrorKind::UnsupportedFeature));
+    }
+    Ok(())
 }

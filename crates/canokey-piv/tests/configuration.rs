@@ -30,7 +30,7 @@ fn algorithm_map_write_uses_the_firmware_series_length() {
     authenticate(&mut op);
     assert_eq!(
         op.command().unwrap().as_bytes(),
-        hex("00ee02000c01e00516e15354555657d4d5")
+        hex("00ee02001001e00516e1531554e3e6e2e5e8e9e4e7")
     );
     assert_eq!(op.advance(&[0x90, 0]).unwrap(), Step::Done);
     assert_eq!(

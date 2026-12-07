@@ -16,7 +16,7 @@ use canokey_ctap::credmgmt::{
 };
 use canokey_ctap::{PinUvAuthProtocol, PublicKeyCredentialDescriptor, UserEntity};
 use canokey_protocol::{ErrorKind, OperationLimits, OperationOptions, Phase, SecretBytes, Step};
-use support::{advance_ok, assert_command, begin, finish_err, hex, token_v1};
+use support::{advance_ok, assert_command, begin, feed_ctap_chunks, finish_err, hex, token_v1};
 
 const RP_ID_HASH: [u8; 32] = [
     0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xab, 0xac, 0xad, 0xae, 0xaf,
@@ -199,6 +199,35 @@ fn enumerate_credentials_standard_mode_begin_and_get_next() {
     assert_eq!(second.cred_protect, None);
     assert!(second.large_blob_key.is_none());
     assert_eq!(second.cose_algorithm, None);
+}
+
+#[test]
+fn enumerate_credentials_reassembles_mldsa87_public_key() {
+    use canokey_ctap::cose::{CoseAlgorithm, CoseKey};
+    let mut op = enumerate_credentials(
+        &token_v1(),
+        PinUvAuthProtocol::V1,
+        RP_ID_HASH,
+        false,
+        OperationOptions::default(),
+    )
+    .unwrap();
+    begin(&mut op);
+    assert_command(&op, &hex(MSG_CREDS_BEGIN));
+    let mut response = hex("00 a3 07 a2626964440102030464747970656a7075626c69632d6b6579
+         08 a3 0107 033831 20590a20");
+    response.extend([0x42; 2592]);
+    response.extend([0x09, 0x01]);
+    feed_ctap_chunks(&mut op, &response);
+    let credentials = op.take_result().unwrap();
+    assert_eq!(credentials.len(), 1);
+    assert_eq!(
+        credentials[0].public_key.as_ref(),
+        Some(&CoseKey::MlDsa {
+            algorithm: CoseAlgorithm::MlDsa87,
+            public: vec![0x42; 2592],
+        })
+    );
 }
 
 #[test]

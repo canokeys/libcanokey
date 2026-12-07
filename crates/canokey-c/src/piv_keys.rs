@@ -2,6 +2,8 @@
 use super::*;
 use piv_mutation::{piv_access, piv_options, slot};
 
+pub(super) const LAST_ALGORITHM_CODE: u32 = 19;
+
 pub(super) fn algorithm(value: u32) -> Result<piv::Algorithm, u32> {
     use piv::Algorithm::*;
     match value {
@@ -20,6 +22,10 @@ pub(super) fn algorithm(value: u32) -> Result<piv::Algorithm, u32> {
         13 => Ok(MlKem768),
         14 => Ok(MlDsa44),
         15 => Ok(MlKem512),
+        16 => Ok(MlDsa87),
+        17 => Ok(MlKem1024),
+        18 => Ok(Ed448),
+        19 => Ok(X448),
         _ => Err(ARG),
     }
 }
@@ -41,6 +47,10 @@ pub(super) fn algorithm_code(value: piv::Algorithm) -> u32 {
         MlKem768 => 13,
         MlDsa44 => 14,
         MlKem512 => 15,
+        MlDsa87 => 16,
+        MlKem1024 => 17,
+        Ed448 => 18,
+        X448 => 19,
     }
 }
 /// Copied key-generation/import parameters; uses CNK_ALGORITHM_* constants.
@@ -120,10 +130,14 @@ pub(super) unsafe fn material(
             }
             Ed25519 => piv::PrivateKeyMaterial::ed25519_seed(values[0]),
             X25519 => piv::PrivateKeyMaterial::x25519_key(values[0]),
+            Ed448 => piv::PrivateKeyMaterial::ed448_seed(values[0]),
+            X448 => piv::PrivateKeyMaterial::x448_key(values[0]),
             MlDsa65 => piv::PrivateKeyMaterial::mldsa65_seed(values[0]),
             MlKem768 => piv::PrivateKeyMaterial::mlkem768_seed(values[0]),
             MlDsa44 => piv::PrivateKeyMaterial::mldsa44_seed(values[0]),
             MlKem512 => piv::PrivateKeyMaterial::mlkem512_seed(values[0]),
+            MlDsa87 => piv::PrivateKeyMaterial::mldsa87_seed(values[0]),
+            MlKem1024 => piv::PrivateKeyMaterial::mlkem1024_seed(values[0]),
             _ => return Err(failure(Error::new(ErrorKind::UnsupportedAlgorithm), error)),
         }
     };
@@ -322,7 +336,7 @@ pub unsafe extern "C" fn cnk_piv_decrypt_new(
         .map_err(|e| failure(e, error))
     })
 }
-/// Derive a raw ECDH/X25519 shared secret from copied peer bytes; no KDF is performed.
+/// Derive a raw ECDH, X25519 or X448 shared secret from copied peer bytes without a KDF.
 /// EC peers use uncompressed SEC1 on P-256/P-384/P-521/secp256k1; SM2 is excluded.
 /// # Safety
 /// Follow the crate pointer/aliasing contract. profile must be live/non-NULL;
@@ -387,7 +401,7 @@ pub unsafe extern "C" fn cnk_piv_decapsulate_new(
         error,
     )
 }
-/// Select ML-KEM-512 (768 ciphertext bytes) or ML-KEM-768 (1088 ciphertext bytes).
+/// Select ML-KEM-512, -768 or -1024 (768, 1088 or 1568 ciphertext bytes).
 /// Copies the inputs into an owned operation. The result-byte getter copies the
 /// 32-byte shared secret. An unsupported algorithm or wrong length fails before I/O.
 ///
@@ -760,7 +774,12 @@ pub(super) unsafe fn streaming_input(
     options: OperationOptions,
     error: *mut CnkError,
 ) -> Result<piv::StreamingSignInput, u32> {
-    if user_id_len > 32 || (mode != 3 && (!user_id.is_null() || user_id_len != 0)) {
+    let max_id_len = match mode {
+        3 => 32,
+        7..=9 => 255,
+        _ => 0,
+    };
+    if user_id_len > max_id_len || (max_id_len == 0 && !user_id.is_null()) {
         return Err(ARG);
     }
     let message = piv_input(data, len, options, error)?;
@@ -779,12 +798,37 @@ pub(super) unsafe fn streaming_input(
             },
         }),
         4 => Ok(piv::StreamingSignInput::MlDsa44(message)),
+        5 => Ok(piv::StreamingSignInput::MlDsa87(message)),
+        6 => Ok(piv::StreamingSignInput::Ed448Randomized(message)),
+        7..=12 => {
+            let algorithm = match mode {
+                7 | 10 => piv::Algorithm::MlDsa44,
+                8 | 11 => piv::Algorithm::MlDsa65,
+                _ => piv::Algorithm::MlDsa87,
+            };
+            if mode <= 9 {
+                if message.len().saturating_add(user_id_len) > options.limits.max_input_bytes {
+                    return Err(failure(Error::new(ErrorKind::LimitExceeded), error));
+                }
+                Ok(piv::StreamingSignInput::MlDsaWithContext {
+                    algorithm,
+                    message,
+                    context: bytes(user_id, user_id_len)?.to_vec(),
+                })
+            } else {
+                Ok(piv::StreamingSignInput::MlDsaExternalMu {
+                    algorithm,
+                    mu: message,
+                })
+            }
+        }
         _ => Err(ARG),
     }
 }
-/// Sign a complete message using CNK_STREAM_*; empty messages are supported.
-/// ML-DSA uses only empty context; Ed25519 is explicitly randomized. Optional
-/// user_id is for SM2 only (NULL/0 means firmware default, otherwise 1..=32 bytes).
+/// Sign an owned message or 64-byte ML-DSA external μ using CNK_STREAM_*.
+/// Empty messages are supported. The optional user_id span carries the SM2
+/// identity (1..=32 bytes or NULL/0 for the default) or the ML-DSA context
+/// (0..=255 bytes) in the context modes.
 /// # Safety
 /// Follow the crate pointer/aliasing contract. profile must be live/non-NULL;
 /// data/user_id must cover their lengths. Optional auth/opts/error and nested

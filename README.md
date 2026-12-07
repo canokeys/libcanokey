@@ -71,17 +71,25 @@ results. Certificate trust and validity checks belong to the application.
 
 ## Firmware 4.0.x
 
+Use this checkout as a Cargo path dependency or build its C library to use
+the 4.0.x support below.
+
 | Algorithm | Applet | How to select it |
 | --- | --- | --- |
-| ML-DSA-44 | FIDO2 | Use COSE `-48` when the authenticator lists it in `getInfo` |
-| ML-DSA-44 | PIV | Use `StreamingSignInput::MlDsa44` in Rust or `CNK_STREAM_MLDSA44` in C |
-| ML-KEM-512 | PIV | Use `decapsulate_with_algorithm` in Rust or `cnk_piv_decapsulate_with_algorithm_new` in C |
+| ML-DSA-44/65/87 | FIDO2 | Use COSE `-48`/`-49`/`-50` when listed by `getInfo` |
+| ML-DSA-44/65/87 | PIV | Use `sign_streaming` in Rust or `cnk_piv_sign_streaming_new` with a `CNK_STREAM_MLDSA*` mode in C |
+| ML-KEM-512/768/1024 | PIV | Use `decapsulate_with_algorithm` in Rust or `cnk_piv_decapsulate_with_algorithm_new` in C |
+| Ed448 | FIDO2, PIV, OpenPGP | COSE `-53` in FIDO2, or select Ed448 for signing in PIV and OpenPGP |
+| X448 | PIV, OpenPGP | Select X448 for key agreement |
+| ES384 | FIDO2 | Use COSE `-35` when listed by `getInfo` |
 
-PIV requires enabled algorithm IDs reported by the device. ML-DSA-44 and
-ML-KEM-512 both support key generation, seed import and public-key export.
-ML-KEM-512 decapsulation takes 768 ciphertext bytes and returns a 32-byte
-shared secret. Use the profile to check support on older or unrecognized
-firmware. [Firmware compatibility](docs/design/api-design.md#profiles-and-probing)
+PIV uses the enabled IDs reported by the device. The existing ML-DSA-65
+signing and ML-KEM-768 decapsulation calls select the matching APDUs on
+3.1.x and 4.0.x. ML-KEM ciphertext lengths are 768, 1088 and 1568 bytes
+respectively, and every set returns a 32-byte shared secret.
+[Firmware compatibility](docs/design/api-design.md#profiles-and-probing)
+
+FIDO on 4.0.x uses CTAP2. Its U2F commands return `6D00`.
 
 ## Run an example
 

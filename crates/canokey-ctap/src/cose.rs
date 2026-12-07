@@ -34,8 +34,12 @@ pub const ML_DSA_87_PUBLIC_LEN: usize = 2592;
 pub enum CoseAlgorithm {
     /// ECDSA with SHA-256 over NIST P-256 (COSE -7, also accepted as -9).
     Es256,
+    /// ECDSA with SHA-384 over NIST P-384 (COSE -35).
+    Es384,
     /// Ed25519 (COSE -8, also accepted as fully-specified -19).
     Ed25519,
+    /// Ed448 (COSE -53).
+    Ed448,
     /// ML-DSA-44 (COSE -48, RFC 9964).
     MlDsa44,
     /// ML-DSA-65 (COSE -49, RFC 9964).
@@ -53,7 +57,9 @@ impl CoseAlgorithm {
     pub fn from_id(id: i64) -> Self {
         match id {
             -7 | -9 => Self::Es256,
+            -35 => Self::Es384,
             -8 | -19 => Self::Ed25519,
+            -53 => Self::Ed448,
             -48 => Self::MlDsa44,
             -49 => Self::MlDsa65,
             -50 => Self::MlDsa87,
@@ -66,7 +72,9 @@ impl CoseAlgorithm {
     pub fn id(self) -> i64 {
         match self {
             Self::Es256 => -7,
+            Self::Es384 => -35,
             Self::Ed25519 => -8,
+            Self::Ed448 => -53,
             Self::MlDsa44 => -48,
             Self::MlDsa65 => -49,
             Self::MlDsa87 => -50,
@@ -79,7 +87,13 @@ impl CoseAlgorithm {
     pub fn is_signature(self) -> bool {
         matches!(
             self,
-            Self::Es256 | Self::Ed25519 | Self::MlDsa44 | Self::MlDsa65 | Self::MlDsa87
+            Self::Es256
+                | Self::Es384
+                | Self::Ed25519
+                | Self::Ed448
+                | Self::MlDsa44
+                | Self::MlDsa65
+                | Self::MlDsa87
         )
     }
 }
@@ -101,10 +115,22 @@ pub enum CoseKey {
         /// The y coordinate, exactly 32 bytes.
         y: [u8; 32],
     },
+    /// A NIST P-384 ES384 public key (COSE kty 2, crv 2).
+    P384 {
+        /// The x coordinate, exactly 48 bytes.
+        x: [u8; 48],
+        /// The y coordinate, exactly 48 bytes.
+        y: [u8; 48],
+    },
     /// An Ed25519 public key (COSE kty 1, crv 6).
     Ed25519 {
         /// The public key, exactly 32 bytes.
         x: [u8; 32],
+    },
+    /// An Ed448 public key (COSE kty 1, crv 7).
+    Ed448 {
+        /// The public key, exactly 57 bytes.
+        x: [u8; 57],
     },
     /// An ML-DSA public key (COSE kty 7, RFC 9964).
     MlDsa {
@@ -122,8 +148,8 @@ impl CoseKey {
     ///
     /// Labels 1 (kty) and 3 (alg) are required integers. For resolved
     /// algorithms the key-type-specific labels are checked: EC2 keys need
-    /// crv (-1) = 1 and 32-byte x (-2)/y (-3); OKP keys need crv (-1) = 6
-    /// and a 32-byte x (-2); AKP keys need the public key (-1) at the exact
+    /// crv (-1) = 1 or 2 and 32- or 48-byte x (-2)/y (-3). OKP keys need
+    /// crv (-1) = 6 or 7 and a 32- or 57-byte x (-2). AKP keys need the public key (-1) at the exact
     /// ML-DSA length. Presence of private-key labels (-4 for EC2/OKP, -2
     /// for AKP) is an error. Unresolved algorithms are returned as
     /// [`CoseKey::Unknown`] with the original map preserved.
@@ -146,7 +172,7 @@ impl CoseKey {
                 .ok_or_else(invalid)?,
         );
         match algorithm {
-            CoseAlgorithm::Es256 | CoseAlgorithm::EcdhEsHkdf256 => {
+            CoseAlgorithm::Es256 | CoseAlgorithm::Es384 | CoseAlgorithm::EcdhEsHkdf256 => {
                 if kty != 2 || value.map_get_int(-4).is_some() {
                     return Err(invalid());
                 }
@@ -154,14 +180,22 @@ impl CoseKey {
                     .map_get_int(-1)
                     .and_then(Value::as_int)
                     .ok_or_else(invalid)?;
-                let x = fixed_bytes(value.map_get_int(-2))?;
-                let y = fixed_bytes(value.map_get_int(-3))?;
-                if crv != 1 {
-                    return Err(invalid());
+                let x = value.map_get_int(-2);
+                let y = value.map_get_int(-3);
+                match (algorithm, crv) {
+                    (CoseAlgorithm::Es384, 2) => Ok(Self::P384 {
+                        x: fixed_bytes(x)?,
+                        y: fixed_bytes(y)?,
+                    }),
+                    (CoseAlgorithm::Es256 | CoseAlgorithm::EcdhEsHkdf256, 1) => Ok(Self::P256 {
+                        algorithm,
+                        x: fixed_bytes(x)?,
+                        y: fixed_bytes(y)?,
+                    }),
+                    _ => Err(invalid()),
                 }
-                Ok(Self::P256 { algorithm, x, y })
             }
-            CoseAlgorithm::Ed25519 => {
+            CoseAlgorithm::Ed25519 | CoseAlgorithm::Ed448 => {
                 if kty != 1 || value.map_get_int(-4).is_some() {
                     return Err(invalid());
                 }
@@ -169,11 +203,12 @@ impl CoseKey {
                     .map_get_int(-1)
                     .and_then(Value::as_int)
                     .ok_or_else(invalid)?;
-                let x = fixed_bytes(value.map_get_int(-2))?;
-                if crv != 6 {
-                    return Err(invalid());
+                let x = value.map_get_int(-2);
+                match (algorithm, crv) {
+                    (CoseAlgorithm::Ed25519, 6) => Ok(Self::Ed25519 { x: fixed_bytes(x)? }),
+                    (CoseAlgorithm::Ed448, 7) => Ok(Self::Ed448 { x: fixed_bytes(x)? }),
+                    _ => Err(invalid()),
                 }
-                Ok(Self::Ed25519 { x })
             }
             CoseAlgorithm::MlDsa44 | CoseAlgorithm::MlDsa65 | CoseAlgorithm::MlDsa87 => {
                 if kty != 7 || value.map_get_int(-2).is_some() {
@@ -202,7 +237,9 @@ impl CoseKey {
     pub fn algorithm(&self) -> Option<CoseAlgorithm> {
         match self {
             Self::P256 { algorithm, .. } | Self::MlDsa { algorithm, .. } => Some(*algorithm),
+            Self::P384 { .. } => Some(CoseAlgorithm::Es384),
             Self::Ed25519 { .. } => Some(CoseAlgorithm::Ed25519),
+            Self::Ed448 { .. } => Some(CoseAlgorithm::Ed448),
             Self::Unknown(_) => None,
         }
     }
@@ -211,22 +248,10 @@ impl CoseKey {
     /// as their preserved original map.
     pub fn to_value(&self) -> Value {
         match self {
-            Self::P256 { algorithm, x, y } => Value::Map(vec![
-                (Value::from_int(1), Value::from_int(2)),
-                (Value::from_int(3), Value::from_int(algorithm.id())),
-                (Value::from_int(-1), Value::from_int(1)),
-                (Value::from_int(-2), Value::Bytes(x.to_vec())),
-                (Value::from_int(-3), Value::Bytes(y.to_vec())),
-            ]),
-            Self::Ed25519 { x } => Value::Map(vec![
-                (Value::from_int(1), Value::from_int(1)),
-                (
-                    Value::from_int(3),
-                    Value::from_int(CoseAlgorithm::Ed25519.id()),
-                ),
-                (Value::from_int(-1), Value::from_int(6)),
-                (Value::from_int(-2), Value::Bytes(x.to_vec())),
-            ]),
+            Self::P256 { algorithm, x, y } => curve_key(*algorithm, 1, x, Some(y)),
+            Self::P384 { x, y } => curve_key(CoseAlgorithm::Es384, 2, x, Some(y)),
+            Self::Ed25519 { x } => curve_key(CoseAlgorithm::Ed25519, 6, x, None),
+            Self::Ed448 { x } => curve_key(CoseAlgorithm::Ed448, 7, x, None),
             Self::MlDsa { algorithm, public } => Value::Map(vec![
                 (Value::from_int(1), Value::from_int(7)),
                 (Value::from_int(3), Value::from_int(algorithm.id())),
@@ -237,7 +262,23 @@ impl CoseKey {
     }
 }
 
-fn fixed_bytes(value: Option<&Value>) -> Result<[u8; 32], Error> {
+fn curve_key(algorithm: CoseAlgorithm, curve: i64, x: &[u8], y: Option<&[u8]>) -> Value {
+    let mut fields = vec![
+        (
+            Value::from_int(1),
+            Value::from_int(if y.is_some() { 2 } else { 1 }),
+        ),
+        (Value::from_int(3), Value::from_int(algorithm.id())),
+        (Value::from_int(-1), Value::from_int(curve)),
+        (Value::from_int(-2), Value::Bytes(x.to_vec())),
+    ];
+    if let Some(y) = y {
+        fields.push((Value::from_int(-3), Value::Bytes(y.to_vec())));
+    }
+    Value::Map(fields)
+}
+
+fn fixed_bytes<const N: usize>(value: Option<&Value>) -> Result<[u8; N], Error> {
     let bytes = value.and_then(Value::as_bytes).ok_or_else(invalid)?;
     bytes.try_into().map_err(|_| invalid())
 }

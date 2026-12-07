@@ -50,25 +50,41 @@ fn mlkem512_decapsulates_only_the_selected_parameter_set() {
         .unwrap_err();
         assert_eq!(error.kind, kind);
     }
+}
+
+#[test]
+fn firmware_4_0_uses_the_ciphertext_tag_and_short_chaining_for_all_kems() {
+    let p = profile_4_0();
     let mut options = OperationOptions::default();
     options.exchange.allow_extended = true;
-    options.exchange.max_command_bytes = 1024;
-    let mut op = decapsulate_with_algorithm(
-        &p,
-        Slot::KeyManagement,
-        Algorithm::MlKem512,
-        SecretBytes::new(vec![0x42; 768]),
-        Access::None,
-        options,
-    )
-    .unwrap();
-    selected(&mut op);
-    let mut payload = hex("7c820306820081820300");
-    payload.extend([0x42; 768]);
-    send_chunks(&mut op, 0xd5, &payload);
-    assert_eq!(op.advance(&secret_reply(32)).unwrap(), Step::Done);
-    assert_eq!(op.take_result().unwrap().as_bytes(), &[0; 32]);
-    assert!(op.take_result().is_err());
+    options.exchange.max_command_bytes = 2048;
+    for (algorithm, id, len, prefix) in [
+        (Algorithm::MlKem512, 0xe5, 768, "7c820306820086820300"),
+        (Algorithm::MlKem768, 0xe6, 1088, "7c820446820086820440"),
+        (Algorithm::MlKem1024, 0xe7, 1568, "7c820626820086820620"),
+    ] {
+        let ciphertext = SecretBytes::new(vec![0x42; len]);
+        let mut op = if algorithm == Algorithm::MlKem768 {
+            decapsulate(&p, Slot::KeyManagement, ciphertext, Access::None, options)
+        } else {
+            decapsulate_with_algorithm(
+                &p,
+                Slot::KeyManagement,
+                algorithm,
+                ciphertext,
+                Access::None,
+                options,
+            )
+        }
+        .unwrap();
+        selected(&mut op);
+        let mut payload = hex(prefix);
+        payload.extend(vec![0x42; len]);
+        send_chunks(&mut op, id, &payload);
+        assert_eq!(op.advance(&secret_reply(32)).unwrap(), Step::Done);
+        assert_eq!(op.take_result().unwrap().as_bytes(), &[0; 32]);
+        assert!(op.take_result().is_err());
+    }
 }
 fn secret_reply(len: usize) -> Vec<u8> {
     let mut data = vec![0x7c, (len + 2) as u8, 0x82, len as u8];

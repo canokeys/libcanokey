@@ -138,9 +138,9 @@ pub enum BatchRequest {
     DecapsulateWithAlgorithm {
         /// Ordinary asymmetric slot with the corresponding private key.
         slot: Slot,
-        /// ML-KEM-512 or ML-KEM-768.
+        /// ML-KEM-512, ML-KEM-768 or ML-KEM-1024.
         algorithm: Algorithm,
-        /// Owned ciphertext, 768 bytes for ML-KEM-512 or 1088 for ML-KEM-768.
+        /// Owned ciphertext of 768, 1088 or 1568 bytes for ML-KEM-512, -768 or -1024.
         ciphertext: SecretBytes,
     },
 }

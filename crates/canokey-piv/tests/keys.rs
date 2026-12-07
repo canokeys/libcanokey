@@ -413,38 +413,132 @@ fn mlkem768_seed_import_writes_seed_tlv() {
 }
 
 #[test]
-fn small_pq_generation_metadata_and_seed_import_follow_the_configured_ids() {
-    let p = profile_4_0();
-    for (algorithm, id, public_len, oid, seed_tag, seed_len, material) in [
+fn generation_metadata_and_seed_import_use_the_firmware_wire_format() {
+    type Seed = fn(&[u8]) -> Result<PrivateKeyMaterial, canokey_protocol::Error>;
+    let legacy = profile("3.1.2");
+    let modern = profile_4_0();
+    for (p, algorithm, id, key_tag, public_len, oid, seed_tag, seed_len, seed) in [
         (
+            &legacy,
+            Algorithm::MlDsa65,
+            0x56,
+            0x86,
+            1952,
+            "2.16.840.1.101.3.4.3.18",
+            9,
+            32,
+            PrivateKeyMaterial::mldsa65_seed as Seed,
+        ),
+        (
+            &legacy,
+            Algorithm::MlKem768,
+            0x57,
+            0x86,
+            1184,
+            "2.16.840.1.101.3.4.4.2",
+            10,
+            64,
+            PrivateKeyMaterial::mlkem768_seed,
+        ),
+        (
+            &modern,
             Algorithm::MlDsa44,
-            0xd4,
+            0xe2,
+            0x87,
             1312,
             "2.16.840.1.101.3.4.3.17",
             9,
             32,
-            PrivateKeyMaterial::mldsa44_seed(&[0x42; 32]).unwrap(),
+            PrivateKeyMaterial::mldsa44_seed,
         ),
         (
+            &modern,
+            Algorithm::MlDsa65,
+            0xe3,
+            0x87,
+            1952,
+            "2.16.840.1.101.3.4.3.18",
+            9,
+            32,
+            PrivateKeyMaterial::mldsa65_seed,
+        ),
+        (
+            &modern,
+            Algorithm::MlDsa87,
+            0xe4,
+            0x87,
+            2592,
+            "2.16.840.1.101.3.4.3.19",
+            9,
+            32,
+            PrivateKeyMaterial::mldsa87_seed,
+        ),
+        (
+            &modern,
             Algorithm::MlKem512,
-            0xd5,
+            0xe5,
+            0x88,
             800,
             "2.16.840.1.101.3.4.4.1",
             10,
             64,
-            PrivateKeyMaterial::mlkem512_seed(&[0x42; 64]).unwrap(),
+            PrivateKeyMaterial::mlkem512_seed,
+        ),
+        (
+            &modern,
+            Algorithm::MlKem768,
+            0xe6,
+            0x88,
+            1184,
+            "2.16.840.1.101.3.4.4.2",
+            10,
+            64,
+            PrivateKeyMaterial::mlkem768_seed,
+        ),
+        (
+            &modern,
+            Algorithm::MlKem1024,
+            0xe7,
+            0x88,
+            1568,
+            "2.16.840.1.101.3.4.4.3",
+            10,
+            64,
+            PrivateKeyMaterial::mlkem1024_seed,
+        ),
+        (
+            &modern,
+            Algorithm::Ed448,
+            0xe8,
+            0x86,
+            57,
+            "1.3.101.113",
+            6,
+            57,
+            PrivateKeyMaterial::ed448_seed,
+        ),
+        (
+            &modern,
+            Algorithm::X448,
+            0xe9,
+            0x86,
+            56,
+            "1.3.101.111",
+            6,
+            56,
+            PrivateKeyMaterial::x448_key,
         ),
     ] {
         let slot = Slot::Signature;
         let params = KeyParameters::new(slot, algorithm);
-        let mut generate = generate_key(&p, params, access(), Default::default()).unwrap();
+        let mut generate = generate_key(p, params, access(), Default::default()).unwrap();
         authenticate(&mut generate);
         assert_eq!(
             generate.command().unwrap().as_bytes(),
             [0, 0x47, 0, 0x9c, 5, 0xac, 3, 0x80, 1, id]
         );
         let public = vec![0x55; public_len];
-        let fields = tlv(&[0x86], &public);
+        let fields = tlv(&[key_tag], &public);
         let generated = tlv(&[0x7f, 0x49], &fields);
         for (index, chunk) in generated.chunks(256).enumerate() {
             let mut reply = chunk.to_vec();
@@ -470,7 +564,7 @@ fn small_pq_generation_metadata_and_seed_import_follow_the_configured_ids() {
         assert_eq!(spki.subject_public_key.as_bytes().unwrap(), public);
 
         let mut metadata = get_metadata(
-            &p,
+            p,
             MetadataReference::Key(slot),
             Access::None,
             Default::default(),
@@ -492,9 +586,22 @@ fn small_pq_generation_metadata_and_seed_import_follow_the_configured_ids() {
             metadata.result().unwrap().fields().public_key.as_ref(),
             Some(&key)
         );
-        assert!(PublicKey::from_tlv(algorithm, &tlv(&[0x86], &public[1..]), 2048).is_err());
+        assert!(PublicKey::from_tlv_with_key_tag(
+            algorithm,
+            &tlv(&[key_tag], &public[1..]),
+            4096,
+            key_tag,
+        )
+        .is_err());
 
-        let mut import = import_key(&p, params, material, access(), Default::default()).unwrap();
+        let mut import = import_key(
+            p,
+            params,
+            seed(&vec![0x42; usize::from(seed_len)]).unwrap(),
+            access(),
+            Default::default(),
+        )
+        .unwrap();
         authenticate(&mut import);
         let mut expected = vec![0, 0xfe, id, 0x9c, seed_len + 2, seed_tag, seed_len];
         expected.extend(vec![0x42; usize::from(seed_len)]);
@@ -527,6 +634,27 @@ fn ml_seed_import_rejects_bad_lengths_and_algorithm_mismatch() {
     )
     .unwrap_err();
     assert_eq!(error.kind, ErrorKind::InvalidArgument);
+}
+
+#[test]
+fn mldsa87_generation_exposes_no_key_if_continuation_is_interrupted() {
+    let mut op = generate_key(
+        &profile_4_0(),
+        KeyParameters::new(Slot::Signature, Algorithm::MlDsa87),
+        access(),
+        Default::default(),
+    )
+    .unwrap();
+    authenticate(&mut op);
+    let mut first = hex("7f49820a2487820a20");
+    first.extend([0x11; 247]);
+    first.extend([0x61, 0]);
+    assert_eq!(op.advance(&first).unwrap(), Step::Exchange);
+    assert_eq!(op.command().unwrap().as_bytes(), hex("00c0000000"));
+    assert!(op.result().is_err());
+    op.cancel();
+    assert!(op.take_result().is_err());
+    assert!(op.command().is_err());
 }
 
 #[test]

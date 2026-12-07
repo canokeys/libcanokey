@@ -99,11 +99,17 @@ enum { CNK_ALGORITHM_RSA1024=1, CNK_ALGORITHM_RSA2048=2,
        CNK_ALGORITHM_SECP256K1=8, CNK_ALGORITHM_SM2=9,
        CNK_ALGORITHM_ED25519=10, CNK_ALGORITHM_X25519=11,
        CNK_ALGORITHM_MLDSA65=12, CNK_ALGORITHM_MLKEM768=13,
-       CNK_ALGORITHM_MLDSA44=14, CNK_ALGORITHM_MLKEM512=15 };
+       CNK_ALGORITHM_MLDSA44=14, CNK_ALGORITHM_MLKEM512=15,
+       CNK_ALGORITHM_MLDSA87=16, CNK_ALGORITHM_MLKEM1024=17,
+       CNK_ALGORITHM_ED448=18, CNK_ALGORITHM_X448=19 };
 enum { CNK_KEY_PIN_DEFAULT=0, CNK_KEY_PIN_NEVER=1, CNK_KEY_PIN_ONCE=2, CNK_KEY_PIN_ALWAYS=3 };
 enum { CNK_KEY_TOUCH_DEFAULT=0, CNK_KEY_TOUCH_NEVER=1, CNK_KEY_TOUCH_ALWAYS=2, CNK_KEY_TOUCH_CACHED=3 };
 enum { CNK_SIGN_RSA_BLOCK=1, CNK_SIGN_DIGEST=2, CNK_SIGN_MESSAGE=3 };
-enum { CNK_STREAM_MLDSA65=1, CNK_STREAM_ED25519_RANDOMIZED=2, CNK_STREAM_SM2=3, CNK_STREAM_MLDSA44=4 };
+enum { CNK_STREAM_MLDSA65=1, CNK_STREAM_ED25519_RANDOMIZED=2, CNK_STREAM_SM2=3,
+       CNK_STREAM_MLDSA44=4, CNK_STREAM_MLDSA87=5, CNK_STREAM_ED448_RANDOMIZED=6,
+       CNK_STREAM_MLDSA44_CONTEXT=7, CNK_STREAM_MLDSA65_CONTEXT=8, CNK_STREAM_MLDSA87_CONTEXT=9,
+       CNK_STREAM_MLDSA44_EXTERNAL_MU=10, CNK_STREAM_MLDSA65_EXTERNAL_MU=11,
+       CNK_STREAM_MLDSA87_EXTERNAL_MU=12 };
 enum { CNK_SIGNATURE_RAW=1, CNK_SIGNATURE_DER=2, CNK_SIGNATURE_P1363=3 };
 enum { CNK_PUBLIC_MODULUS=1, CNK_PUBLIC_EXPONENT=2, CNK_PUBLIC_POINT_OR_RAW=3, CNK_PUBLIC_SPKI=4 };
 enum { CNK_METADATA_HAS_ALGORITHM=1, CNK_METADATA_HAS_POLICY=2,
@@ -153,21 +159,22 @@ cnk_status_t cnk_piv_read_version_selected_new(const cnk_operation_options_v1 *,
 cnk_status_t cnk_piv_read_configuration_selected_new(const cnk_operation_options_v1 *,cnk_operation_t **,cnk_error_v1 *);
 cnk_status_t cnk_piv_random_selected_new(size_t,const cnk_operation_options_v1 *,cnk_operation_t **,cnk_error_v1 *);
 /* Ten-byte projection. Use cnk_operation_result_copy_bytes for the complete
- * wire map, including ML-DSA-44 and ML-KEM-512 at offsets 10 and 11 on 4.0.x. */
+ * wire map, including all sixteen bytes on 4.0.x. */
 cnk_status_t cnk_operation_piv_configuration_copy(const cnk_operation_t *,uint8_t *,size_t *);
 cnk_status_t cnk_piv_container_name_validate(const uint8_t *,size_t,cnk_error_v1 *);
 cnk_status_t cnk_piv_write_object_container_new(const cnk_profile_t *,const uint8_t *,size_t,const uint8_t *,size_t,const cnk_piv_access_v1 *,const cnk_operation_options_v1 *,cnk_operation_t **,cnk_error_v1 *);
 cnk_status_t cnk_piv_read_algorithm_config_new(const cnk_profile_t *,const cnk_piv_access_v1 *,const cnk_operation_options_v1 *,cnk_operation_t **,cnk_error_v1 *);
 cnk_status_t cnk_piv_sign_new(const cnk_profile_t *,uint32_t slot,uint32_t algorithm,uint32_t kind,const uint8_t *,size_t,const cnk_piv_access_v1 *,const cnk_operation_options_v1 *,cnk_operation_t **,cnk_error_v1 *);
-/* Explicit full-message signing. ML-DSA has empty context; only SM2 accepts
- * user_id (NULL/0 for default or 1..32 bytes). No implicit mode selection. */
+/* Explicit signing. For SM2, user_id is the 1..32 byte identity (NULL/0
+ * selects the default). ML-DSA context modes use user_id for 0..255 context
+ * bytes. External MU modes take exactly 64 representative bytes in message. */
 cnk_status_t cnk_piv_sign_streaming_new(const cnk_profile_t *,uint32_t slot,uint32_t mode,const uint8_t *message,size_t message_len,const uint8_t *user_id,size_t user_id_len,const cnk_piv_access_v1 *,const cnk_operation_options_v1 *,cnk_operation_t **,cnk_error_v1 *);
 cnk_status_t cnk_piv_decrypt_new(const cnk_profile_t *,uint32_t slot,uint32_t algorithm,const uint8_t *,size_t,const cnk_piv_access_v1 *,const cnk_operation_options_v1 *,cnk_operation_t **,cnk_error_v1 *);
 cnk_status_t cnk_piv_derive_new(const cnk_profile_t *,uint32_t slot,uint32_t algorithm,const uint8_t *,size_t,const cnk_piv_access_v1 *,const cnk_operation_options_v1 *,cnk_operation_t **,cnk_error_v1 *);
 /* ML-KEM-768: exactly 1088 ciphertext bytes, 32 result bytes. No KDF or sender
  * authentication. Uses the observed enabled algorithm ID; inputs are copied. */
 cnk_status_t cnk_piv_decapsulate_new(const cnk_profile_t *,uint32_t slot,const uint8_t *,size_t,const cnk_piv_access_v1 *,const cnk_operation_options_v1 *,cnk_operation_t **,cnk_error_v1 *);
-/* Select ML-KEM-512 (768 ciphertext bytes) or ML-KEM-768 (1088 bytes).
+/* Select ML-KEM-512, -768 or -1024 (768, 1088 or 1568 ciphertext bytes).
  * The operation returns a 32-byte secret through cnk_operation_result_copy_bytes. */
 cnk_status_t cnk_piv_decapsulate_with_algorithm_new(const cnk_profile_t *,uint32_t slot,uint32_t algorithm,const uint8_t *,size_t,const cnk_piv_access_v1 *,const cnk_operation_options_v1 *,cnk_operation_t **,cnk_error_v1 *);
 cnk_status_t cnk_piv_read_metadata_directory_new(const cnk_profile_t * profile,const cnk_piv_access_v1 * auth,const cnk_operation_options_v1 * opts,cnk_operation_t ** out,cnk_error_v1 * error);

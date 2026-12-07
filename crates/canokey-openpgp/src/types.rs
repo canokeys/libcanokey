@@ -138,8 +138,8 @@ pub enum PrivateKey {
         /// d modulo q-1.
         d_q: SecretBytes,
     },
-    /// Fixed-width short-Weierstrass scalar, Ed25519 seed or X25519 private bytes.
-    /// Firmware owns key derivation; do not reverse X25519 bytes implicitly.
+    /// Fixed-width short-Weierstrass scalar, Ed25519/Ed448 seed or X25519/X448 private bytes.
+    /// X448 takes the 56-byte RFC 7748 little-endian scalar.
     Ec(SecretBytes),
 }
 /// Owned operation request. Protected targets require matching explicit Access.
@@ -205,7 +205,7 @@ pub enum Request {
     /// RSA PKCS#1 v1.5 ciphertext without the wire padding-indicator byte. Output
     /// is firmware-unpadded plaintext, unlike PIV's raw RSA private operation.
     Decrypt(Algorithm, SecretBytes),
-    /// Short-Weierstrass SEC1 point or raw X25519 peer bytes. Output is the raw
+    /// Short-Weierstrass SEC1 point or raw X25519/X448 peer bytes. Output is the raw
     /// fixed-width shared secret; application owns peer validation and OpenPGP KDF.
     Derive(Algorithm, Vec<u8>),
     /// Terminate the applet with PW3, or with no access when PW3 is already blocked.

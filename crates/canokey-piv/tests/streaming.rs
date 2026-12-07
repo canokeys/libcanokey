@@ -36,7 +36,7 @@ fn mldsa44_checks_the_raw_signature_width_after_continuation() {
         selected(&mut op);
         assert_eq!(
             op.command().unwrap().as_bytes(),
-            hex("0087d49c067c0482008100")
+            hex("0087e29c067c0482008100")
         );
         let mut reply = hex("7c82097882820974");
         reply[2..4].copy_from_slice(&(size as u16 + 4).to_be_bytes());
@@ -66,6 +66,168 @@ fn mldsa44_checks_the_raw_signature_width_after_continuation() {
             assert_eq!(signature.as_bytes(), [0x77; 2420]);
         } else {
             assert!(op.result().is_err());
+        }
+    }
+}
+#[test]
+fn firmware_4_0_signing_modes_use_explicit_wire_fields() {
+    let profile = profile_4_0();
+    let context_input = || StreamingSignInput::MlDsaWithContext {
+        algorithm: Algorithm::MlDsa87,
+        message: message(b"m"),
+        context: b"ctx".to_vec(),
+    };
+    let mut mu_apdu = hex("0087e49c467c4482008840");
+    mu_apdu.extend([0x55; 64]);
+    for (input, expected, width) in [
+        (
+            StreamingSignInput::MlDsa65(message(&[])),
+            hex("0087e39c067c0482008100"),
+            3309usize,
+        ),
+        (
+            StreamingSignInput::MlDsa87(message(&[])),
+            hex("0087e49c067c0482008100"),
+            4627,
+        ),
+        (
+            context_input(),
+            hex("0087e49c0c7c0a8200870363747881016d"),
+            4627,
+        ),
+        (
+            StreamingSignInput::MlDsaExternalMu {
+                algorithm: Algorithm::MlDsa87,
+                mu: message(&[0x55; 64]),
+            },
+            mu_apdu,
+            4627,
+        ),
+        (
+            StreamingSignInput::Ed448Randomized(message(&[])),
+            hex("0087ff9c067c0482008100"),
+            114,
+        ),
+    ] {
+        let algorithm = input.algorithm();
+        let mut op = sign_streaming(
+            &profile,
+            Slot::Signature,
+            input,
+            Access::None,
+            Default::default(),
+        )
+        .unwrap();
+        selected(&mut op);
+        assert_eq!(op.command().unwrap().as_bytes(), expected);
+        let mut reply = if width > 255 {
+            let mut prefix = vec![0x7c, 0x82];
+            prefix.extend((width as u16 + 4).to_be_bytes());
+            prefix.extend([0x82, 0x82]);
+            prefix.extend((width as u16).to_be_bytes());
+            prefix
+        } else {
+            vec![0x7c, (width + 2) as u8, 0x82, width as u8]
+        };
+        reply.extend(vec![0x77; width]);
+        for (index, chunk) in reply.chunks(256).enumerate() {
+            let last = (index + 1) * 256 >= reply.len();
+            let mut frame = chunk.to_vec();
+            frame.extend(if last { [0x90, 0] } else { [0x61, 0] });
+            assert_eq!(
+                op.advance(&frame).unwrap(),
+                if last { Step::Done } else { Step::Exchange }
+            );
+        }
+        let signature = op.take_result().unwrap();
+        assert_eq!(signature.algorithm(), algorithm);
+        assert_eq!(signature.as_bytes(), vec![0x77; width]);
+    }
+    let legacy = support::profile("3.1.2");
+    let error = sign_streaming(
+        &legacy,
+        Slot::Signature,
+        StreamingSignInput::MlDsaWithContext {
+            algorithm: Algorithm::MlDsa65,
+            message: message(b"m"),
+            context: vec![0x42],
+        },
+        Access::None,
+        Default::default(),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::UnsupportedFeature);
+    for invalid in [
+        StreamingSignInput::MlDsaWithContext {
+            algorithm: Algorithm::MlDsa87,
+            message: message(&[]),
+            context: vec![0; 256],
+        },
+        StreamingSignInput::MlDsaExternalMu {
+            algorithm: Algorithm::MlDsa87,
+            mu: message(&[0; 63]),
+        },
+    ] {
+        assert_eq!(
+            sign_streaming(
+                &profile,
+                Slot::Signature,
+                invalid,
+                Access::None,
+                Default::default()
+            )
+            .unwrap_err()
+            .kind,
+            ErrorKind::InvalidArgument
+        );
+    }
+}
+
+#[test]
+fn curve448_classic_signing_and_agreement_are_distinct() {
+    let profile = profile_4_0();
+    let mut sign = sign(
+        &profile,
+        Slot::Signature,
+        Algorithm::Ed448,
+        SignInput::Message(message(b"m")),
+        Access::None,
+        Default::default(),
+    )
+    .unwrap();
+    selected(&mut sign);
+    assert_eq!(
+        sign.command().unwrap().as_bytes(),
+        hex("0087e89c077c05820081016d")
+    );
+    let mut reply = vec![0x7c, 116, 0x82, 114];
+    reply.extend([0x77; 114]);
+    reply.extend([0x90, 0]);
+    sign.advance(&reply).unwrap();
+    assert_eq!(sign.take_result().unwrap().as_bytes(), [0x77; 114]);
+
+    for shared in [0, 0x42] {
+        let mut derive = derive(
+            &profile,
+            Slot::KeyManagement,
+            Algorithm::X448,
+            vec![0x11; 56],
+            Access::None,
+            Default::default(),
+        )
+        .unwrap();
+        selected(&mut derive);
+        let mut expected = hex("0087e99d3e7c3c82008538");
+        expected.extend([0x11; 56]);
+        assert_eq!(derive.command().unwrap().as_bytes(), expected);
+        let mut reply = hex("7c3a8238");
+        reply.extend([shared; 56]);
+        reply.extend([0x90, 0]);
+        let result = derive.advance(&reply);
+        if shared == 0 {
+            assert_eq!(result.unwrap_err().kind, ErrorKind::InvalidResponse);
+        } else {
+            assert_eq!(derive.take_result().unwrap().as_bytes(), [shared; 56]);
         }
     }
 }

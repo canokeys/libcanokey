@@ -320,7 +320,29 @@ pub enum Algorithm {
     MlDsa44,
     /// ML-KEM-512 key encapsulation.
     MlKem512,
+    /// ML-DSA-87 signature algorithm.
+    MlDsa87,
+    /// ML-KEM-1024 key encapsulation.
+    MlKem1024,
+    /// Ed448 signature algorithm.
+    Ed448,
+    /// X448 key agreement.
+    X448,
 }
+impl Algorithm {
+    fn introduced_in_4_0(self) -> bool {
+        matches!(
+            self,
+            Self::MlDsa44
+                | Self::MlDsa87
+                | Self::MlKem512
+                | Self::MlKem1024
+                | Self::Ed448
+                | Self::X448
+        )
+    }
+}
+const PIV_EXTENDED_MAP_LEN: usize = 16;
 /// Owned observed extension-ID mapping, preserving the original bytes.
 /// Missing extension fields stay absent; a disabled mapping exposes no wire IDs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -333,7 +355,8 @@ impl AlgorithmConfig {
     /// Parse observed configuration without inventing missing extension fields.
     ///
     /// Seven bytes use the legacy layout. The ten-byte map adds P-521,
-    /// ML-DSA-65 and ML-KEM-768. The twelve-byte map appends ML-DSA-44 and ML-KEM-512.
+    /// ML-DSA-65 and ML-KEM-768. The sixteen-byte map appends ML-DSA-44,
+    /// ML-KEM-512, Ed448, X448, ML-DSA-87 and ML-KEM-1024.
     /// Disabled maps retain their raw bytes without interpreting their IDs.
     /// Bytes beyond the understood fields are preserved by [`Self::raw`].
     ///
@@ -361,14 +384,30 @@ impl AlgorithmConfig {
         if data.len() >= 10 {
             algorithms.push(Algorithm::MlKem768);
         }
-        if data.len() >= 12 {
-            algorithms.extend([Algorithm::MlDsa44, Algorithm::MlKem512]);
+        let extended = data.len() >= PIV_EXTENDED_MAP_LEN;
+        if extended {
+            algorithms.extend([
+                Algorithm::MlDsa44,
+                Algorithm::MlKem512,
+                Algorithm::Ed448,
+                Algorithm::X448,
+                Algorithm::MlDsa87,
+                Algorithm::MlKem1024,
+            ]);
         }
         let enabled = data[0] == 1;
         let mut ids = BTreeMap::new();
         if enabled {
             for (alg, id) in algorithms.into_iter().zip(data[1..].iter().copied()) {
-                if [0, 0x06, 0x07, 0x11, 0x14].contains(&id) || ids.values().any(|old| *old == id) {
+                let reserved = if extended {
+                    [0x03, 0x0a, 0xff].contains(&id)
+                } else {
+                    id == 0x06
+                };
+                if [0, 0x07, 0x11, 0x14].contains(&id)
+                    || reserved
+                    || ids.values().any(|old| *old == id)
+                {
                     return Err(Error::new(ErrorKind::InvalidResponse));
                 }
                 ids.insert(alg, id);
@@ -755,6 +794,7 @@ impl DeviceProfile {
         generate: bool,
     ) -> CapabilityStatus {
         let first = match algorithm {
+            Algorithm::Ed448 | Algorithm::X448 => return self.firmware_4_0_support(),
             Algorithm::Rsa2048
             | Algorithm::EccP256
             | Algorithm::EccP384
@@ -800,14 +840,31 @@ impl DeviceProfile {
             .as_ref()
             .is_some_and(|f| (f.major, f.minor) == (4, 0))
     }
+    fn firmware_4_0_support(&self) -> CapabilityStatus {
+        let mut status = self.firmware_range((3, 1, 0), (3, 1, 0));
+        if status.support == Support::Supported && !self.is_4_0_series() {
+            status.support = Support::Unsupported;
+        }
+        status
+    }
+    /// Whether PIV uses the 4.0.x PQC APDU field tags and ML-DSA input modes.
+    /// This selects wire encoding. Callers still check algorithm support separately.
+    pub fn piv_uses_new_pqc_tags(&self) -> bool {
+        self.is_4_0_series()
+    }
     fn extension_wire_id(&self, algorithm: Algorithm) -> Option<u8> {
-        if matches!(algorithm, Algorithm::MlDsa44 | Algorithm::MlKem512) && !self.is_4_0_series() {
+        if algorithm.introduced_in_4_0() && !self.is_4_0_series() {
             return None;
         }
-        let id = self.config.as_ref()?.wire_id(algorithm)?;
+        let config = self.config.as_ref()?;
+        if self.is_4_0_series() && config.raw().len() < PIV_EXTENDED_MAP_LEN {
+            return None;
+        }
+        let id = config.wire_id(algorithm)?;
         // 3.1 introduces AES management (0A) and randomized Ed25519 (FF).
         // Preserve the observation, but never use a colliding ID for another mode.
         if (self.is_4_0_series() && id == 0x03)
+            || (!self.is_4_0_series() && id == 0x06)
             || (self
                 .info
                 .firmware
@@ -823,11 +880,11 @@ impl DeviceProfile {
     /// reserved AES-management/randomized-signing IDs never resolve as extensions,
     /// even if malformed configuration observations assign them. Raw bytes remain
     /// available through algorithm_config; older layouts retain their own IDs.
-    /// The two IDs appended in 4.0.x resolve for that firmware series, which
-    /// also reserves the TDEA ID (03).
+    /// On 4.0.x the complete map enables extension ID resolution, 03 is
+    /// reserved and 06 can be assigned to an extension.
     pub fn algorithm_wire_id(&self, algorithm: Algorithm) -> Option<u8> {
         match algorithm {
-            Algorithm::Rsa1024 => Some(0x06),
+            Algorithm::Rsa1024 => (!self.is_4_0_series()).then_some(0x06),
             Algorithm::Rsa2048 => Some(0x07),
             Algorithm::EccP256 => Some(0x11),
             Algorithm::EccP384 => Some(0x14),
@@ -869,6 +926,10 @@ impl DeviceProfile {
             Algorithm::MlKem768,
             Algorithm::MlDsa44,
             Algorithm::MlKem512,
+            Algorithm::MlDsa87,
+            Algorithm::MlKem1024,
+            Algorithm::Ed448,
+            Algorithm::X448,
         ]
         .into_iter()
         .find(|a| self.algorithm_wire_id(*a) == Some(id))
@@ -904,7 +965,7 @@ impl DeviceProfile {
         self.firmware_range((3, 0, 0), (3, 1, 0))
     }
     /// Validate a complete PIV algorithm configuration for writing to this firmware.
-    /// The 3.1.x series uses ten bytes. The 4.0.x series uses twelve and validates
+    /// The 3.1.x series uses ten bytes. The 4.0.x series uses sixteen and validates
     /// IDs even when extensions are disabled.
     ///
     /// # Errors
@@ -916,12 +977,12 @@ impl DeviceProfile {
         let modern = self.is_4_0_series();
         let data = config.raw();
         let ids = &data[1..];
-        let expected_len = if modern { 12 } else { 10 };
+        let expected_len = if modern { PIV_EXTENDED_MAP_LEN } else { 10 };
+        let reserved_id = if modern { 0x03 } else { 0x06 };
         if data.len() != expected_len
             || ((modern || config.enabled())
                 && ids.iter().enumerate().any(|(index, id)| {
-                    [0, 0x06, 0x07, 0x0a, 0x11, 0x14, 0xff].contains(id)
-                        || (modern && *id == 0x03)
+                    [0, reserved_id, 0x07, 0x0a, 0x11, 0x14, 0xff].contains(id)
                         || ids[..index].contains(id)
                 }))
         {
@@ -939,7 +1000,7 @@ impl DeviceProfile {
     /// Admin switch with firmware-fixed IDs; guessed fallback IDs
     /// never authorize a key write. RSA-1024 is not implemented by inspected firmware.
     /// Ed/X operations require the encoding fixes from 3.0.1 onward.
-    /// ML-DSA-44 and ML-KEM-512 require 4.0.x and their observed enabled IDs.
+    /// ML-DSA-44/87, ML-KEM-512/1024 and Curve448 require 4.0.x and observed IDs.
     pub fn key_algorithm_support(&self, algorithm: Algorithm) -> CapabilityStatus {
         let baseline = self.firmware_range((1, 3, 0), (3, 1, 0));
         if baseline.support != Support::Supported {
@@ -951,23 +1012,21 @@ impl DeviceProfile {
                 support: Support::Unsupported,
                 evidence: Evidence::FirmwareMatrix,
             },
-            Algorithm::MlDsa44 | Algorithm::MlKem512 if !self.is_4_0_series() => CapabilityStatus {
-                support: Support::Unsupported,
-                evidence: Evidence::FirmwareMatrix,
-            },
             _ => {
-                let range = self.firmware_range(
-                    match algorithm {
-                        Algorithm::Ed25519 | Algorithm::X25519 => (3, 0, 1),
-                        Algorithm::EccP521
-                        | Algorithm::MlDsa65
-                        | Algorithm::MlKem768
-                        | Algorithm::MlDsa44
-                        | Algorithm::MlKem512 => (3, 1, 0),
-                        _ => (2, 0, 0),
-                    },
-                    (3, 1, 0),
-                );
+                let range = if algorithm.introduced_in_4_0() {
+                    self.firmware_4_0_support()
+                } else {
+                    self.firmware_range(
+                        match algorithm {
+                            Algorithm::Ed25519 | Algorithm::X25519 => (3, 0, 1),
+                            Algorithm::EccP521 | Algorithm::MlDsa65 | Algorithm::MlKem768 => {
+                                (3, 1, 0)
+                            }
+                            _ => (2, 0, 0),
+                        },
+                        (3, 1, 0),
+                    )
+                };
                 if range.support != Support::Supported {
                     return range;
                 }
@@ -984,14 +1043,17 @@ impl DeviceProfile {
                                 None => Support::Unknown,
                             }
                         }
+                        Some(config) if !config.enabled() => Support::Unsupported,
+                        Some(config)
+                            if self.is_4_0_series()
+                                && config.raw().len() < PIV_EXTENDED_MAP_LEN =>
+                        {
+                            Support::Unknown
+                        }
                         Some(_) if self.extension_wire_id(algorithm).is_some() => {
                             Support::Supported
                         }
-                        Some(config)
-                            if !config.enabled() || config.wire_id(algorithm).is_some() =>
-                        {
-                            Support::Unsupported
-                        }
+                        Some(config) if config.wire_id(algorithm).is_some() => Support::Unsupported,
                         _ => Support::Unknown,
                     },
                     evidence: Evidence::Observed,
@@ -1000,12 +1062,17 @@ impl DeviceProfile {
         }
     }
     /// Whether the firmware supports the explicit streaming signing protocol.
-    /// ML-DSA-44/65 use empty context. Randomized Ed25519 and SM2 are also accepted.
+    /// Accepts ML-DSA, randomized Ed25519/Ed448 and SM2.
     /// Requires 3.1.x/4.0.x and observed enabled algorithm IDs; unknown series remain Unknown.
     pub fn streaming_signing_support(&self, algorithm: Algorithm) -> CapabilityStatus {
         if !matches!(
             algorithm,
-            Algorithm::MlDsa44 | Algorithm::MlDsa65 | Algorithm::Ed25519 | Algorithm::Sm2
+            Algorithm::MlDsa44
+                | Algorithm::MlDsa65
+                | Algorithm::MlDsa87
+                | Algorithm::Ed25519
+                | Algorithm::Ed448
+                | Algorithm::Sm2
         ) {
             return CapabilityStatus {
                 support: Support::Unsupported,

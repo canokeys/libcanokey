@@ -114,12 +114,14 @@ SecurityStatusNotSatisfied at construction when
 `Capability::PivProtectedAlgorithmConfigRead` is Supported. `Existing`,
 `Management` and `PinAndManagement` remain allowed, unknown firmware is not
 rejected by this gate, and from 3.1.0 the unauthenticated read is unchanged.
-Firmware 3.1.x uses a ten-byte EE map. Firmware 4.0.x appends configurable
-ML-DSA-44 and ML-KEM-512 IDs at zero-based offsets 10 and 11. The firmware
-defaults are E4 and E5, respectively. Operations require the observed enabled
-IDs. Missing fields leave capability Unknown. Disabled maps preserve all bytes
-without exposing IDs. EE writes require the full series-specific map. On 4.0.x,
-IDs must be unique and avoid reserved values including 03, even in a disabled map.
+Firmware 3.1.x uses a ten-byte EE map with default IDs E2 for ML-DSA-65 and
+E3 for ML-KEM-768. The 4.0.x map contains sixteen bytes in this order: enable,
+Ed25519, RSA-3072, RSA-4096, X25519, secp256k1, P-521, SM2, ML-DSA-65,
+ML-KEM-768, ML-DSA-44, ML-KEM-512, Ed448, X448, ML-DSA-87 and ML-KEM-1024.
+Its defaults are `01 E0 05 16 E1 53 15 54 E3 E6 E2 E5 E8 E9 E4 E7`.
+Operations use observed enabled IDs. Missing fields leave capability Unknown.
+EE writes require the full series-specific map. The 4.0.x map checks IDs
+even when disabled. It reserves 03 and permits 06 for an extension.
 4.0.x PIV commands use short APDUs, with chaining for permitted long inputs.
 
 After an acknowledged
@@ -167,23 +169,32 @@ and SM2 digests (caller computes SM3(ZA||M)). SM2 returns DER on legacy supporte
 firmware and P1363 on 3.1.0; `Signature::encoding()` reports this without guessing
 from bytes. Conversion checks representation, not signature validity.
 
-`sign_streaming` explicitly chooses pure ML-DSA-44/65 with empty context,
-randomized Ed25519 or full-message SM2. All accept empty messages and use the
-full message. ML-DSA-44 returns 2420 signature bytes and ML-DSA-65 returns 3309.
+`sign_streaming` supports ML-DSA, randomized Ed25519/Ed448 and full-message
+SM2. All message modes accept empty messages. The 3.1.x ML-DSA-65 mode
+uses an empty context and message field 81. On 4.0.x, all three ML-DSA
+sets accept the same form, optional context field 87 (at most 255 bytes)
+before field 81, or field 88 with a 64-byte external FIPS 204 message
+representative. The request starts with empty field 82 and the signature
+returns in field 82. The three signature widths are 2420, 3309 and 4627 bytes.
+Randomized Ed25519 and Ed448 use selector FF. Classic Ed448 takes up to
+544 message bytes and both Ed448 modes return a 114-byte signature.
 SM2 accepts an optional 1..32 byte identity and always starts a chain.
 Firmware TLV lengths bound the body to 65535 bytes in addition to host budgets.
-On 4.0.x, the ML-DSA-44 public key is 1312 bytes and imports use a 32-byte seed
-under tag 09. The ML-KEM-512 public key is 800 bytes and imports use a 64-byte
-`d || z` seed under tag 0A. Generation and metadata use the same raw public-key
-fields as ML-DSA-65 and ML-KEM-768.
+
+ML-DSA imports use tag 09 with a 32-byte seed. ML-KEM imports use tag 0A
+with a 64-byte `d || z` seed. Generation and metadata use raw public keys
+under 86 for 3.1.x and under 87 (ML-DSA) or 88 (ML-KEM) for 4.0.x.
+Ed448 and X448 import under 06, using a 57-byte seed or a 56-byte
+little-endian scalar respectively. Their raw public keys use 86.
 
 RSA decrypt returns a raw modulus-sized block without unpadding. ECDH checks
-uncompressed peer points using RustCrypto; X25519 requires 32 RFC 7748 bytes and
-rejects an all-zero result. `decapsulate_with_algorithm` and
-`BatchRequest::DecapsulateWithAlgorithm` select ML-KEM-512 (768 ciphertext bytes)
-or ML-KEM-768 (1088 ciphertext bytes). `decapsulate` and
-`BatchRequest::Decapsulate` select ML-KEM-768. Both parameter sets return 32
-secret bytes without a KDF. Implicit rejection does not authenticate the sender.
+uncompressed peer points using RustCrypto. X25519 and X448 take 32 or 56
+RFC 7748 bytes under tag 85 and reject all-zero results.
+`decapsulate_with_algorithm` and `BatchRequest::DecapsulateWithAlgorithm`
+select ML-KEM-512, -768 or -1024 with 768, 1088 or 1568 ciphertext bytes.
+`decapsulate` and `BatchRequest::Decapsulate` select ML-KEM-768. Ciphertext
+uses tag 81 on 3.1.x and 86 on 4.0.x. All sets return 32 secret bytes
+under tag 82 without a KDF. Implicit rejection does not authenticate the sender.
 `agree_sm2` takes role,
 peer static/ephemeral points, identities and key length up front; it returns an own
 public ephemeral point and a key derived by the firmware's SM2 KDF. The initiator
@@ -369,15 +380,17 @@ Change/unblock commands own old||new or reset-code||new and perform no extra VER
 Key operations read wrapped 6E/73 algorithm attributes before authentication under
 the same SELECT. Expected algorithms must match; generation/import do not silently
 change attributes. Explicit attribute replacement discards the old key. RSA-2048/3072/
-4096, P-256/384/521, secp256k1, Ed25519 and X25519 have independent OpenPGP evidence;
-SM2 and post-quantum PIV support do not imply OpenPGP support. Public keys share the
-`canokey-key` parser and SPKI representation, retaining the existing PIV public path.
+4096, P-256/384/521, secp256k1, Ed25519 and X25519 have independent OpenPGP
+evidence. Firmware 4.0.x adds Ed448 (`16 2B 65 71`) for signing and
+authentication and X448 (`12 2B 65 6F`) for key agreement in the decryption
+slot. Both use raw public keys in tag 86 and share the `canokey-key`
+parser and SPKI representation.
 
 RSA signing sends caller-prepared DigestInfo and applies PKCS#1 v1.5 on card; EC sends
-short digests and returns fixed-width r||s; Ed25519 sends complete messages within
+short digests and returns fixed-width r||s; Ed25519/Ed448 send complete messages within
 short-APDU limits. These commands cannot chain in the pinned firmware. RSA decipher
 sends an explicit zero padding indicator and returns firmware-unpadded plaintext.
-ECDH/X25519 returns raw shared bytes; peer validation and OpenPGP KDF remain caller
+ECDH/X25519/X448 return raw shared bytes; peer validation and OpenPGP KDF remain caller
 policy. Neither private operation is retried on 6C. Import uses typed RSA CRT or EC
 scalar/seed fields, 4D/7F48/5F48 and bounded command chaining, without logging keys.
 
@@ -499,8 +512,9 @@ caller-held selected context. All factories are profile-free: they enforce
 the CTAP2 specification, not any authenticator's advertised capabilities.
 `AuthenticatorInfo` retains the raw getInfo map alongside its typed
 accessors, so fields the library does not interpret stay observable.
-On 4.0.x, FIDO authenticators that enable ML-DSA-44 advertise COSE -48 through
-getInfo. ML-KEM-512 is available exclusively through PIV.
+On 4.0.x, request algorithms advertised by getInfo. The full FIDO algorithm
+set includes ES384, Ed448 and all three ML-DSA sets. Legacy U2F APDUs
+return 6D00 on that firmware.
 
 `cbor` implements the strict canonical CBOR CTAP2 authenticators speak:
 definite-length items only, shortest-form integers and lengths, no tags, at
@@ -508,7 +522,7 @@ most 64 nesting levels, duplicate map keys rejected, no trailing bytes;
 these rules mirror the strict decoder of the Dart fido2 consumer. The canonical
 encoder is security-relevant because pinUvAuthParam HMACs cover its exact
 output; byte-string contents are redacted from Debug. `cose` parses and
-encodes COSE public keys (ES256 -7/-9, Ed25519 -8/-19, ML-DSA-44/65/87
+encodes COSE public keys (ES256 -7/-9, ES384 -35, Ed25519 -8/-19, Ed448 -53, ML-DSA-44/65/87
 -48/-49/-50 per RFC 9964, ECDH-ES+HKDF-256 -25 for key agreement), rejects
 maps carrying private-key labels and preserves unknown algorithms as their
 original CBOR map. `authdata` parses authenticatorData (flags UP/UV/BE/BS/
@@ -690,7 +704,7 @@ Selected version/configuration probes do not invent a profile or authenticate.
 RNG checks the live PIV version before bounded generation and owns zeroizing
 output. Configuration projections use zero for disabled/unobserved IDs while raw
 observations remain available. The C projection stays ten bytes. The C raw-result
-getter exposes the full 4.0.x map, including its two appended IDs.
+getter exposes the full sixteen-byte 4.0.x map.
 `cnk_piv_decapsulate_with_algorithm_new` and
 `CNK_BATCH_DECAPSULATE_WITH_ALGORITHM` take the explicit ML-KEM algorithm.
 Firmware/model/serial accessors read immutable
@@ -749,8 +763,9 @@ retaining state. Factories still revalidate their complete operation policy.
 - Constructors initialize output handles to NULL and leave no partial handle on failure.
 - Context mutation factories check the input-byte budget before copying object or
   certificate payloads. Selected and standalone streaming signing share the same
-  input validation: SM2 user IDs are absent (NULL/0) or 1..=32 bytes; other modes
-  reject a supplied user ID. Invalid inputs expose no operation and perform no I/O.
+  input validation. `user_id` carries the SM2 identity (NULL/0 or 1..=32 bytes)
+  or the ML-DSA context (0..=255 bytes) for the corresponding modes.
+  Invalid inputs expose no operation and perform no I/O.
 - NULL copy buffers query size. Short buffers update length without partial copying.
   Text has no NUL terminator. Getters never execute the operation.
 - Probe profile transfer succeeds once and survives free(op). Other results are copied.

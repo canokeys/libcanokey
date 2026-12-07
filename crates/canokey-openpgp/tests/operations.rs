@@ -20,13 +20,14 @@ fn access(reference: PasswordReference) -> Access {
     }
 }
 fn begin(request: Request, reference: Option<PasswordReference>) -> Operation<Outcome> {
-    let mut op = operation(
-        &profile(),
-        request,
-        reference.map(access),
-        Default::default(),
-    )
-    .unwrap();
+    begin_with_profile(&profile(), request, reference)
+}
+fn begin_with_profile(
+    profile: &DeviceProfile,
+    request: Request,
+    reference: Option<PasswordReference>,
+) -> Operation<Outcome> {
+    let mut op = operation(profile, request, reference.map(access), Default::default()).unwrap();
     op.start().unwrap();
     assert_eq!(
         op.command().unwrap().as_bytes(),
@@ -34,6 +35,98 @@ fn begin(request: Request, reference: Option<PasswordReference>) -> Operation<Ou
     );
     op.advance(&[0x90, 0]).unwrap();
     op
+}
+#[test]
+fn firmware_4_0_openpgp_uses_curve448_attributes_and_slot_roles() {
+    let modern =
+        DeviceProfile::from_observations(DeviceObservations::new(b"4.0.0".to_vec())).unwrap();
+    let ed448 = [0x16, 0x2b, 0x65, 0x71];
+    let x448 = [0x12, 0x2b, 0x65, 0x6f];
+    for (request, reference, attribute_tag, command) in [
+        (
+            Request::Sign(Algorithm::Ed448, secret(b"m")),
+            PasswordReference::Pw1Sign,
+            0xc1,
+            [0, 0x2a, 0x9e, 0x9a, 1, b'm'],
+        ),
+        (
+            Request::Authenticate(Algorithm::Ed448, secret(b"m")),
+            PasswordReference::Pw1Other,
+            0xc3,
+            [0, 0x88, 0, 0, 1, b'm'],
+        ),
+    ] {
+        let mut op = begin_with_profile(&modern, request, Some(reference));
+        op.advance(&attrs(attribute_tag, &ed448)).unwrap();
+        op.advance(&[0x90, 0]).unwrap();
+        assert_eq!(op.command().unwrap().as_bytes(), command);
+        let mut reply = vec![0x42; 114];
+        reply.extend([0x90, 0]);
+        op.advance(&reply).unwrap();
+        let Outcome::Signature { algorithm, bytes } = op.take_result().unwrap() else {
+            panic!()
+        };
+        assert_eq!(algorithm, Algorithm::Ed448);
+        assert_eq!(bytes.as_bytes(), &[0x42; 114]);
+    }
+    let mut import = begin_with_profile(
+        &modern,
+        Request::ImportKey {
+            slot: Slot::Signature,
+            algorithm: Algorithm::Ed448,
+            key: PrivateKey::Ec(secret(&[0x42; 57])),
+        },
+        Some(PasswordReference::Pw3),
+    );
+    import.advance(&attrs(0xc1, &ed448)).unwrap();
+    import.advance(&[0x90, 0]).unwrap();
+    let mut expected = vec![
+        0, 0xdb, 0x3f, 0xff, 69, 0x4d, 67, 0xb6, 0, 0x7f, 0x48, 2, 0x92, 57, 0x5f, 0x48, 57,
+    ];
+    expected.extend([0x42; 57]);
+    assert_eq!(import.command().unwrap().as_bytes(), expected);
+    import.advance(&[0x90, 0]).unwrap();
+
+    let mut derive = begin_with_profile(
+        &modern,
+        Request::Derive(Algorithm::X448, vec![0x11; 56]),
+        Some(PasswordReference::Pw1Other),
+    );
+    derive.advance(&attrs(0xc2, &x448)).unwrap();
+    derive.advance(&[0x90, 0]).unwrap();
+    let mut expected = vec![0, 0x2a, 0x80, 0x86, 63, 0xa6, 61, 0x7f, 0x49, 58, 0x86, 56];
+    expected.extend([0x11; 56]);
+    assert_eq!(derive.command().unwrap().as_bytes(), expected);
+    let mut reply = vec![0x42; 56];
+    reply.extend([0x90, 0]);
+    derive.advance(&reply).unwrap();
+    let Outcome::Bytes(bytes) = derive.take_result().unwrap() else {
+        panic!()
+    };
+    assert_eq!(bytes.as_bytes(), &[0x42; 56]);
+
+    assert_eq!(
+        operation(
+            &profile(),
+            Request::Sign(Algorithm::Ed448, secret(b"m")),
+            None,
+            Default::default()
+        )
+        .unwrap_err()
+        .kind,
+        ErrorKind::UnsupportedFeature
+    );
+    assert_eq!(
+        operation(
+            &modern,
+            Request::WriteData(DataWrite::Algorithm(Slot::Signature, Algorithm::X448)),
+            Some(access(PasswordReference::Pw3)),
+            Default::default()
+        )
+        .unwrap_err()
+        .kind,
+        ErrorKind::UnsupportedAlgorithm
+    );
 }
 fn wrap(tag: &[u8], bytes: &[u8]) -> Vec<u8> {
     let mut w = TlvWriter::new(4096);

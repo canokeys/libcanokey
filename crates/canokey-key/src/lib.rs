@@ -64,7 +64,7 @@ pub enum PublicKey {
     },
     /// Raw Edwards/Montgomery or post-quantum public bytes.
     Raw {
-        /// Ed25519, X25519, ML-DSA-44/65 or ML-KEM-512/768.
+        /// Ed25519, Ed448, X25519, X448, ML-DSA or ML-KEM.
         algorithm: Algorithm,
         /// Raw public encoding, without TLV/SPKI prefixes.
         bytes: Vec<u8>,
@@ -92,10 +92,14 @@ pub fn curve_len(algorithm: Algorithm) -> Option<usize> {
 fn raw_len(algorithm: Algorithm) -> Option<usize> {
     match algorithm {
         Algorithm::Ed25519 | Algorithm::X25519 => Some(32),
+        Algorithm::Ed448 => Some(57),
+        Algorithm::X448 => Some(56),
         Algorithm::MlDsa44 => Some(1312),
         Algorithm::MlDsa65 => Some(1952),
+        Algorithm::MlDsa87 => Some(2592),
         Algorithm::MlKem512 => Some(800),
         Algorithm::MlKem768 => Some(1184),
+        Algorithm::MlKem1024 => Some(1568),
         _ => None,
     }
 }
@@ -112,6 +116,20 @@ impl PublicKey {
     /// duplicate/unknown tags, zero RSA components and inconsistent sizes fail.
     /// This checks encoding only, not mathematical key validity or trust.
     pub fn from_tlv(algorithm: Algorithm, bytes: &[u8], max_bytes: usize) -> Result<Self, Error> {
+        Self::from_tlv_with_key_tag(algorithm, bytes, max_bytes, 0x86)
+    }
+    /// Parse and own inner public-key fields with an explicit point/raw field tag.
+    /// Choose 86, 87 or 88 according to the applet's wire format. RSA always
+    /// uses 81/82. Invalid field layouts or lengths return InvalidResponse.
+    pub fn from_tlv_with_key_tag(
+        algorithm: Algorithm,
+        bytes: &[u8],
+        max_bytes: usize,
+        key_tag: u8,
+    ) -> Result<Self, Error> {
+        if !matches!(key_tag, 0x86..=0x88) {
+            return Err(Error::new(ErrorKind::InvalidArgument));
+        }
         if bytes.len() > max_bytes {
             return Err(Error::new(ErrorKind::LimitExceeded));
         }
@@ -127,7 +145,7 @@ impl PublicKey {
             match field.tag.value() {
                 0x81 if modulus.is_none() => modulus = Some(field.value),
                 0x82 if exponent.is_none() => exponent = Some(field.value),
-                0x86 if point.is_none() => point = Some(field.value),
+                tag if tag == u32::from(key_tag) && point.is_none() => point = Some(field.value),
                 _ => return Err(invalid()),
             }
         }
@@ -234,10 +252,14 @@ impl PublicKey {
                 let id = match algorithm {
                     Algorithm::Ed25519 => "1.3.101.112",
                     Algorithm::X25519 => "1.3.101.110",
+                    Algorithm::Ed448 => "1.3.101.113",
+                    Algorithm::X448 => "1.3.101.111",
                     Algorithm::MlDsa44 => "2.16.840.1.101.3.4.3.17",
                     Algorithm::MlDsa65 => "2.16.840.1.101.3.4.3.18",
+                    Algorithm::MlDsa87 => "2.16.840.1.101.3.4.3.19",
                     Algorithm::MlKem512 => "2.16.840.1.101.3.4.4.1",
                     Algorithm::MlKem768 => "2.16.840.1.101.3.4.4.2",
+                    Algorithm::MlKem1024 => "2.16.840.1.101.3.4.4.3",
                     _ => return Err(bad()),
                 };
                 (oid(id)?, None, bytes.clone())

@@ -92,6 +92,16 @@ impl PrivateKeyMaterial {
     pub fn x25519_key(bytes: &[u8]) -> Result<Self, Error> {
         Self::field(Algorithm::X25519, 0x08, bytes, 32)
     }
+    /// Copy a 57-byte RFC 8032 Ed448 seed into PIV import tag 06.
+    /// Other lengths return InvalidArgument.
+    pub fn ed448_seed(bytes: &[u8]) -> Result<Self, Error> {
+        Self::field(Algorithm::Ed448, 0x06, bytes, 57)
+    }
+    /// Copy a 56-byte RFC 7748 little-endian X448 scalar into PIV import tag 06.
+    /// Other lengths return InvalidArgument.
+    pub fn x448_key(bytes: &[u8]) -> Result<Self, Error> {
+        Self::field(Algorithm::X448, 0x06, bytes, 56)
+    }
     /// Copy a 32-byte ML-DSA-65 seed, not an expanded secret key.
     pub fn mldsa65_seed(bytes: &[u8]) -> Result<Self, Error> {
         Self::field(Algorithm::MlDsa65, 0x09, bytes, 32)
@@ -101,6 +111,11 @@ impl PrivateKeyMaterial {
     pub fn mldsa44_seed(bytes: &[u8]) -> Result<Self, Error> {
         Self::field(Algorithm::MlDsa44, 0x09, bytes, 32)
     }
+    /// Copy a 32-byte ML-DSA-87 seed into PIV import tag 09.
+    /// Other lengths return InvalidArgument.
+    pub fn mldsa87_seed(bytes: &[u8]) -> Result<Self, Error> {
+        Self::field(Algorithm::MlDsa87, 0x09, bytes, 32)
+    }
     /// Copy a 64-byte ML-KEM-768 seed in d || z order.
     pub fn mlkem768_seed(bytes: &[u8]) -> Result<Self, Error> {
         Self::field(Algorithm::MlKem768, 0x0a, bytes, 64)
@@ -109,6 +124,11 @@ impl PrivateKeyMaterial {
     /// Other lengths return InvalidArgument.
     pub fn mlkem512_seed(bytes: &[u8]) -> Result<Self, Error> {
         Self::field(Algorithm::MlKem512, 0x0a, bytes, 64)
+    }
+    /// Copy a 64-byte ML-KEM-1024 seed in d || z order into PIV import tag 0A.
+    /// Other lengths return InvalidArgument.
+    pub fn mlkem1024_seed(bytes: &[u8]) -> Result<Self, Error> {
+        Self::field(Algorithm::MlKem1024, 0x0a, bytes, 64)
     }
     fn field(algorithm: Algorithm, tag: u8, bytes: &[u8], len: usize) -> Result<Self, Error> {
         if bytes.len() != len {
@@ -174,6 +194,7 @@ pub(crate) fn key_command(
 }
 fn generated(
     algorithm: Algorithm,
+    key_tag: u8,
     response: ResponseData,
     limit: usize,
 ) -> Result<PublicKey, Error> {
@@ -191,7 +212,7 @@ fn generated(
     if field.tag.value() != 0x7f49 || reader.next()?.is_some() {
         return Err(Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing));
     }
-    PublicKey::from_tlv(algorithm, field.value, limit)
+    PublicKey::from_tlv_with_key_tag(algorithm, field.value, limit, key_tag)
 }
 /// Select, authenticate management, and generate a key pair in the requested slot.
 /// The private key remains on device; the result owns public fields and can encode
@@ -249,8 +270,14 @@ pub(crate) fn prepare_generate_key_at(
         !profile.piv_requires_short_apdus(),
     );
     command.allow_chaining = false;
+    let key_tag = public_key::field_tag(profile, algorithm);
     access::prepare(command, options, move |r| {
-        generated(algorithm, r, options.limits.max_total_response_bytes)
+        generated(
+            algorithm,
+            key_tag,
+            r,
+            options.limits.max_total_response_bytes,
+        )
     })
 }
 /// Select, authenticate management, and import caller-owned private material.

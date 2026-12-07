@@ -267,7 +267,12 @@ pub(crate) fn decode_fields(
     if key {
         if let (Some(id), Some(bytes)) = (fields.algorithm_id, &fields.public_key_tlv) {
             if let Some(algorithm) = profile.algorithm_from_wire_id(id) {
-                fields.public_key = Some(PublicKey::from_tlv(algorithm, bytes.as_bytes(), limit)?);
+                fields.public_key = Some(PublicKey::from_tlv_with_key_tag(
+                    algorithm,
+                    bytes.as_bytes(),
+                    limit,
+                    public_key::field_tag(profile, algorithm),
+                )?);
             }
         }
     }
