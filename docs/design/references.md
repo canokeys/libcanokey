@@ -362,7 +362,7 @@ contract. No reference repository was modified or used as a build dependency.
 
 Compared core `cba7ea34c893eb6405620e9f2b562de0c441b1d6` with both the existing
 3.1.0 evidence (`9e77287`) and USB/IP's 3.1.0 baseline (`e558d5c`), as pinned by
-[USB/IP 993be95f's firmware catalog](https://github.com/canokeys/canokey-usbip/blob/993be95f50524d2e7cfd299bce960d1e3f5d6fb3/compat/config/firmwares.yaml).
+[USB/IP firmware catalog](https://github.com/canokeys/canokey-usbip/blob/6fdf8e86e4af91906abec310e942eb99c2f439a6/compat/config/firmwares.yaml).
 The [3.1.0-to-3.1.1 diff](https://github.com/canokeys/canokey-core/compare/e558d5cc6169acca1508238f7b584b8e00f8786d...cba7ea34c893eb6405620e9f2b562de0c441b1d6)
 leaves Admin/OATH/PASS/NDEF commands, configuration layouts, PIV AES-192
 management and algorithm IDs/encodings unchanged. OpenPGP/PIV add session-yield
