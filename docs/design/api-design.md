@@ -2,7 +2,6 @@
 
 [README](../../README.md) lists implemented features and examples. Rustdoc and the
 [experimental C header](../../crates/canokey-c/include/canokey.h) define signatures.
-[References](references.md) records firmware and consumer evidence.
 
 ## Ownership and execution
 
@@ -11,10 +10,8 @@
 | `DeviceProfile` | Immutable capability snapshot; no connection or authentication state | Device/token context |
 | `Operation<T>` | Owned inputs, configuration, protocol machine, current APDU, result/error | One synchronous call or asynchronous use case |
 
-Constructors own inputs and copy required profile data. Source profiles and FFI
-buffers may be released immediately; changing application state cannot alter an
-existing operation. The core has no transport, runtime, registry, mutable globals,
-credential cache, or background tasks. Pure codecs return values without operations.
+Constructors own the required inputs and copy profile data. You can release the
+source profile and FFI buffers once construction returns.
 
 | Action | Contract |
 | --- | --- |
@@ -45,7 +42,7 @@ operation. Connection generations and locks belong to the application.
   limit. Only explicitly safe commands may repeat once after 6Cxx. Never accumulate
   rejected response data or restart authentication/private operations/mutations.
 - Chaining checks intermediate acknowledgements and stops on failure. Decode TLV
-  after reassembly. The internal machine interface composes operations, not I/O.
+  after reassembly.
 - Definite-length BER preserves order and duplicates. Semantic parsers check
   required/unique fields, lengths, bounds and trailing bytes without panicking.
 
@@ -79,49 +76,40 @@ new profile. Configuration changes or uncertain writes invalidate relevant profi
 observations; ordinary key/certificate changes invalidate application caches.
 `MutationResult::profile_effect` does not refresh either cache automatically.
 
-The historical matrix follows ckman's pinned firmware changelog and executable
-feature rules, cross-checked against core sources. Historical 1.3 and
-1.5.2–3.0.3 rules retain their patch-specific boundaries. Modern firmware uses a
-compatibility-series contract: all `3.1.x` patches share the 3.1 rules, and all
-`4.0.x` patches share the 4.0 rules.
-Patch releases are assumed protocol-backward-compatible within these series;
-a newly released patch does not require a library update. A verified protocol
-exception may receive a narrow override rather than changing the whole series.
+The library applies shared rules to each of the 3.1.x and 4.0.x release series.
+It preserves the reported firmware text, patch number and suffix. Development
+builds use their declared numeric base version, reported by
+`DeclaredBaseVersion`. Unrecognized series such as 3.2.x or 4.1.x have
+`LatestKnownFallback` evidence. Features that require a recognized layout or
+write policy then fail with `CapabilityUnknown`.
 
-The compatibility-base resolver selects shared capabilities, framing, management
-algorithms, signature encodings and warnings. The 4.0.x PIV algorithm-map layout
-and new algorithm gates use the actual firmware series. Original
-firmware bytes, parsed patch numbers and suffixes remain unchanged in identity.
-Series rules produce FirmwareMatrix evidence; optional algorithms still require
-observed PIV configuration or CTAP getInfo. Suffix-bearing versions use their
-numeric version's rules and receive DeclaredBaseVersion. Unknown modern series,
-such as `3.2.x` or `4.1.x`, receive LatestKnownFallback (instead of
-DeclaredBaseVersion) and cannot authorize mutations or historical layouts.
-Applet-reported versions never select a dialect.
+PIV re-selection clears authentication on the supported 2.x and 3.0.x firmware.
+The 3.1.x and 4.0.x release series preserve authorization on repeated PIV SELECT.
+Use explicit authentication or a caller-owned selected transaction. Historical
+final APDUs carry short Le.
 
-PIV baseline slots, 3DES management, key/object operations and blocked-credential
-reset extend to 1.3. Explicit generation policies require 2.0. PIV SELECT preserves
-old authentication through 1.6.2; `PivSelectResetsAuthentication` records the 2.0
-transition. Operations still authenticate explicitly and never assume SELECT logout.
-Probe SELECT and historical final APDUs carry short explicit Le. Intermediate
-command-chain fragments retain the protocol engine's ordinary chaining format.
+Firmware sources for these compatibility rules and map layouts are available
+in the firmware catalog and applet references.
+[USB/IP firmware catalog](https://github.com/canokeys/canokey-usbip/blob/6fdf8e86e4af91906abec310e942eb99c2f439a6/compat/config/firmwares.yaml)
+· [3.1.x PIV transcripts](https://github.com/canokeys/canokey-core/blob/9b1f97246c9d31d3b171db2470c7234f061f130f/test/test_piv.c)
+· [4.0.x PIV](https://github.com/canokeys/canokey-core/blob/026d0cdcba291679a5b6a251a465ff8fe6c60a63/docs/applets/piv.md)
+· [4.0.x FIDO](https://github.com/canokeys/canokey-core/blob/026d0cdcba291679a5b6a251a465ff8fe6c60a63/docs/applets/ctap.md)
+· [4.0.x OpenPGP](https://github.com/canokeys/canokey-core/blob/026d0cdcba291679a5b6a251a465ff8fe6c60a63/docs/applets/openpgp.md)
 
-PIV EE configuration reads start at 3.0; probes omit EE on 2.x. On 3.0.x the
-read itself sits behind management-key authentication (`in_admin_status` gates
-both read and write at 3.0.0; the pinned 3.1.0 evidence gates only the write),
-so `read_algorithm_config` rejects `Access::None` and `Access::Pin` with
-SecurityStatusNotSatisfied at construction when
-`Capability::PivProtectedAlgorithmConfigRead` is Supported. `Existing`,
-`Management` and `PinAndManagement` remain allowed, unknown firmware is not
-rejected by this gate, and from 3.1.0 the unauthenticated read is unchanged.
+PIV EE configuration reads start at 3.0. On 3.0.x an unauthenticated read
+fails with `SecurityStatusNotSatisfied` at construction. Supply `Management`,
+`PinAndManagement` or a caller-authenticated `Existing` transaction.
+On 3.1.x and 4.0.x, reads are public and writes require management authorization.
+
 Firmware 3.1.x uses a ten-byte EE map with default IDs E2 for ML-DSA-65 and
 E3 for ML-KEM-768. The 4.0.x map contains sixteen bytes in this order: enable,
 Ed25519, RSA-3072, RSA-4096, X25519, secp256k1, P-521, SM2, ML-DSA-65,
 ML-KEM-768, ML-DSA-44, ML-KEM-512, Ed448, X448, ML-DSA-87 and ML-KEM-1024.
 Its defaults are `01 E0 05 16 E1 53 15 54 E3 E6 E2 E5 E8 E9 E4 E7`.
-Operations use observed enabled IDs. Missing fields leave capability Unknown.
-EE writes require the full series-specific map. The 4.0.x map checks IDs
-even when disabled. It reserves 03 and permits 06 for an extension.
+Operations use observed enabled IDs. Firmware 4.0.x requires a complete observed
+map to resolve configurable IDs, including in metadata. EE writes require the
+full series-specific map. The 4.0.x write validates IDs even when disabled.
+The 4.0.x map reserves 03 and permits 06 for an extension.
 4.0.x PIV commands use short APDUs, with chaining for permitted long inputs.
 
 After an acknowledged
@@ -142,8 +130,7 @@ Verify success is not an authorization object surviving SELECT or reconnect.
 Management authentication explicitly chooses External or Mutual. Mutual takes a
 fresh caller-supplied CSPRNG challenge (3DES eight bytes, AES sixteen). The library
 owns block cryptography and constant-time verification. It never tries default
-credentials or silently downgrades algorithms/modes. Version evidence is in compat
-and [references](references.md#canokey-core-firmware).
+credentials or silently downgrades algorithms or modes.
 
 | Value | Boundary |
 | --- | --- |
@@ -166,8 +153,8 @@ Certificate deletion does not delete a key. Writes are not rolled back on failur
 Signing inputs distinguish RSA encoded blocks (caller hashing/padding), ECDSA
 digests (order-bit truncation and short-value padding), nonempty Ed25519 messages,
 and SM2 digests (caller computes SM3(ZA||M)). SM2 returns DER on legacy supported
-firmware and P1363 on 3.1.0; `Signature::encoding()` reports this without guessing
-from bytes. Conversion checks representation, not signature validity.
+firmware and P1363 on 3.1.x and 4.0.x. Read `Signature::encoding()` to select
+the decoder. Verify the signature independently of the encoding conversion.
 
 `sign_streaming` supports ML-DSA, randomized Ed25519/Ed448 and full-message
 SM2. All message modes accept empty messages. The 3.1.x ML-DSA-65 mode
@@ -215,11 +202,9 @@ management authorization afterward. Algorithm-configuration writes must end a Ba
 and require reprobe. `reset_piv` never exhausts retries itself; firmware requires both
 credentials already blocked. Attestation returns DER without trust verification.
 
-File I/O, private-key PEM/PKCS#8 decoding, CSR policy, PKCS#11 hashing/padding/KDF,
-object records and user prompts belong to applications. Optional `canokey::x509`
-re-exports the external [x509-info](https://github.com/canokeys/x509-info) parser;
-it uses no operation or connection. That project owns its model, CLI and schema
-documentation. FRB may map owned fields directly; JSON is not a required bridge.
+Applications own file I/O, private-key decoding, CSR policy and certificate
+trust. The optional `canokey::x509` API inspects certificates without card I/O.
+[x509-info](https://github.com/canokeys/x509-info)
 
 ## Admin
 
@@ -247,31 +232,16 @@ All patch fields are checked before the first write. Writes persist separately:
 write may still have changed the device. Invalidate credential/object caches on their
 mutation attempts too. Neither progress nor completion is an automatic refresh.
 
-Typed PASS slot operations layer on the raw PassConfiguration/SetPassConfiguration
-commands (INS 43/44), gated by `Capability::AdminPassConfig`: these commands
-exist only from firmware 3.0.0, so older known firmware is rejected with
-UnsupportedFeature at construction. Both reads and
-writes sit behind the firmware Admin-PIN gate: the gate predates the commands
-themselves, so `Access::None` is rejected with SecurityStatusNotSatisfied at
-construction for the reads as for the writes.
-`Request::PassSlots` parses the two-slot dump into `PassSlots`: each
-`PassSlotState` is Off, Static with only its append-enter flag, HmacSha1, Oath
-with the verbatim credential name and append-enter flag, or Unknown(raw type
-byte). Firmware never returns stored passwords or HMAC keys, so the typed read
-preserves exactly what the raw read carries. `Request::SetPassSlot` targets
-`PassSlotId::{Short, Long}` (wire P1 1/2) with a `PassSlotConfig` checked
-before any I/O: Off, Static with an at-most-32-byte printable-ASCII password
-(keyboard emulation cannot type other bytes), or HmacSha1 with an owned 20-byte
-key; passwords and keys are redacted and zeroized. OATH slots are rejected by
-firmware (6A80) and are configured through OATH set-default instead, so
-`PassSlotConfig` has no OATH variant. The typed write marks the outcome
-reprobe-required like the raw form. In C, the typed read is requested with
-`CNK_ADMIN_PASS_SLOTS` (kind 31); `Value::PassSlots` then maps to Admin
-outcome value_kind 10 and returns the raw two-slot dump bytes through
-`cnk_operation_result_copy_bytes`.
+PASS slot access requires Admin PIN authorization and firmware 3.0.0 or newer.
+`Request::PassSlots` reads each slot's mode and available flags or credential
+name. Stored passwords and HMAC keys are write-only. `Request::SetPassSlot`
+takes a Short or Long slot with Off, a printable ASCII password of at most
+32 bytes, or a 20-byte HMAC-SHA1 key. Configure OATH slots through OATH
+`SetDefault`. Slot writes require reprobe. C callers use `CNK_ADMIN_PASS_SLOTS`
+and copy the raw dump with `cnk_operation_result_copy_bytes`.
 
-The 3.1 CTAP SM2 configuration contains
-two signed big-endian i32 identifiers, without an enable flag. NFC commands are vendor
+On 3.1.x and 4.0.x, CTAP SM2 configuration contains two signed big-endian i32
+identifiers. NFC commands are vendor
 hooks; a supported firmware layout does not establish vendor hardware support.
 
 ### Historical Admin layouts
@@ -288,14 +258,12 @@ PIV extension switch and 1.3 OpenPGP touch settings. Admin 09 is touch configura
 only on 1.3 and CTAP reset only from 3.0. Factory/app-specific resets never block
 PINs or guess credentials. Old configuration/flash reads require supplied Admin
 PIN; NFC status requires it on 3.0.0 but not from 3.0.1. Core-commit/app-usage reads
-remain gated to pinned 3.1 evidence.
+require 3.1.x or 4.0.x.
 
 3.0.x CTAP SM2 reads return `LegacySm2Configuration`: one enable flag and eight
 uninterpreted native-layout identifier bytes. `WriteLegacySm2` copies this explicit
-nine-byte payload. Old core serializes a packed native struct, while Console's
-current decoder assumes big-endian; the library does not guess across that conflict.
-The 3.1 identifier patch API remains eight-byte big-endian and has no enable flag.
-This is Admin/CTAP configuration, not OpenPGP SM2 support.
+nine-byte payload. Use the eight-byte big-endian identifier patch API on 3.1.x
+and 4.0.x.
 
 C request IDs 20–24 expose the historical writes without changing descriptor size.
 Admin result kinds 8/9 distinguish legacy configuration/SM2; byte-copy getters return
@@ -311,8 +279,8 @@ fails instead of silently dropping validation. Password derivation is a pure PBK
 helper using the SELECT handle as salt; connection and password prompts stay outside.
 
 Names are opaque 1..64 byte values. PUT owns 1..64 secret bytes, four through eight
-digits, explicit properties and initial HOTP counter. The pinned firmware increments
-HOTP before calculating (initial N produces N+1 on first use). Time steps and fresh
+digits, explicit properties and initial HOTP counter. CanoKey increments HOTP
+before calculating, so initial N produces N+1 on first use. Time steps and fresh
 randomness always come from the caller. SHA-1/256/512 calculations expose either full
 HMAC bytes or dynamic truncation; CalculateAll retains HOTP/touch markers. Optional
 decimal conversion returns secret-owned ASCII bytes without logging codes.
@@ -332,20 +300,11 @@ a TOTP name returns 6985 (ConditionsNotSatisfied), and a missing name returns
 6984, mapped to NotFound in command context like Delete/Rename/Calculate. As a
 mutation it is never replayed after a lost response.
 
-The OATH applet also answers two vendor extension commands under INS 0x01,
-dispatched by the firmware before its access-validation gate (the INS collides
-with OATH PUT): `Request::GetSerial` (P1 0x10) returns the four-byte device
-serial as `Outcome::Serial`, and `Request::ChallengeResponseHmac { slot:
-HmacSlot, challenge }` (P1 0x30/0x38 for the short/long PASS HMAC slot) answers
-an at-most-64-byte challenge with the 20-byte HMAC-SHA1 of the corresponding
-PASS HMAC slot as `Outcome::ChallengeResponse`; an unconfigured slot returns
-6A82, mapped to NotFound. This is the KeePassXC interop path; the HMAC key is
-configured through the Admin typed PASS slot (HmacSha1). Because the dispatch
-precedes the gate these commands work on an access-protected applet, and
-supplying an access key with them is rejected with InvalidArgument before any
-I/O. They are gated by `Capability::OathChallengeResponse` (3.1.x/4.0.x):
-introduced by canokey-core commit b0416d7 (2026-05), absent from every release
-tag up to 3.0.3 and present at the pinned 3.1.0 evidence HEAD.
+On 3.1.x and 4.0.x, `Request::GetSerial` returns the four-byte device serial.
+`Request::ChallengeResponseHmac` returns the 20-byte HMAC-SHA1 response from
+a PASS slot for a challenge of at most 64 bytes. Configure the key through
+the Admin PASS slot API. An unconfigured HMAC slot returns `NotFound`.
+Pass no OATH access key for either request, including on protected applets.
 
 ### Historical OATH commands
 
@@ -372,8 +331,7 @@ pre-2.0 firmware; ordinary rename remains available without a collision guarante
 
 `openpgp::operation` owns a Request and optional explicit Access. PW1-sign (81),
 PW1-other (82) and PW3 (83) remain distinct; private operations require the correct
-reference. Empty VERIFY observes credential state and can clear a PW1 mode on the
-pinned firmware. It never produces a reusable authorization object. Failed submitted
+reference. Empty VERIFY observes credential state and can clear a PW1 mode. Failed submitted
 passwords can return 6982 without retries; errors retain their credential reference.
 Change/unblock commands own old||new or reset-code||new and perform no extra VERIFY.
 
@@ -383,12 +341,11 @@ change attributes. Explicit attribute replacement discards the old key. RSA-2048
 4096, P-256/384/521, secp256k1, Ed25519 and X25519 have independent OpenPGP
 evidence. Firmware 4.0.x adds Ed448 (`16 2B 65 71`) for signing and
 authentication and X448 (`12 2B 65 6F`) for key agreement in the decryption
-slot. Both use raw public keys in tag 86 and share the `canokey-key`
-parser and SPKI representation.
+slot. Both return raw public keys in tag 86.
 
 RSA signing sends caller-prepared DigestInfo and applies PKCS#1 v1.5 on card; EC sends
 short digests and returns fixed-width r||s; Ed25519/Ed448 send complete messages within
-short-APDU limits. These commands cannot chain in the pinned firmware. RSA decipher
+short-APDU limits. RSA decipher
 sends an explicit zero padding indicator and returns firmware-unpadded plaintext.
 ECDH/X25519/X448 return raw shared bytes; peer validation and OpenPGP KDF remain caller
 policy. Neither private operation is retried on 6C. Import uses typed RSA CRT or EC
@@ -403,8 +360,7 @@ identity/trust validation. Current firmware has no KDF DO/configuration implemen
 
 ### Historical OpenPGP formats
 
-Baseline commands cover audited 1.3–3.1.0 firmware. Actual firmware selects
-65/6E/7A contents before 2.0 and wrapped objects from 2.0. Algorithm information
+Actual firmware selects 65/6E/7A contents before 2.0 and wrapped objects from 2.0. Algorithm information
 is absent before 1.6.1, bare until 3.1, then wrapped in FA. `ReadData` preserves
 wire bytes; `parse_with_profile` and `data_object_contents` interpret these layouts
 without guessing. OpenPGP uses explicit definite BER parsing, including firmware's
@@ -499,27 +455,17 @@ the raw value. A successful status word with an empty response body (no CTAP
 status byte) fails as InvalidResponse in the Parsing phase. An empty message
 fails construction with InvalidArgument before any I/O.
 
-The typed CTAP2 layer lives in `ctap::ctap2`, `ctap::status`, `ctap::cbor`,
-`ctap::cose` and `ctap::authdata`, with ClientPin and credential management
-behind the `clientpin` feature (a default feature of the canokey-ctap crate;
-opt-in as `canokey/clientpin` on the facade). `ctap2` provides the command-level
-operations `get_info`, `make_credential`, `get_assertion`,
-`get_next_assertion`, `reset` and `selection`. Every command-level operation
-sends the explicit SELECT of the FIDO2 application before its wrapped CTAP
-message: re-SELECT is idempotent for FIDO and does not invalidate
-pinUvAuthTokens, so the core owns SELECT and no CTAP2 operation needs a
-caller-held selected context. All factories are profile-free: they enforce
-the CTAP2 specification, not any authenticator's advertised capabilities.
-`AuthenticatorInfo` retains the raw getInfo map alongside its typed
-accessors, so fields the library does not interpret stay observable.
-On 4.0.x, request algorithms advertised by getInfo. The full FIDO algorithm
-set includes ES384, Ed448 and all three ML-DSA sets. Legacy U2F APDUs
-return 6D00 on that firmware.
+Use `ctap::ctap2` for `get_info`, `make_credential`, `get_assertion`,
+`get_next_assertion`, `reset` and `selection`. These operations perform their
+own FIDO selection. Hold the connection exclusively across an assertion
+sequence. Factories are profile-free, so use the returned `AuthenticatorInfo`
+to choose supported options and algorithms. The raw getInfo map is also
+available. Firmware 4.0.x can advertise ES384, Ed448 and all three ML-DSA sets.
+Use CTAP2 on 4.0.x, where U2F commands return 6D00.
 
 `cbor` implements the strict canonical CBOR CTAP2 authenticators speak:
 definite-length items only, shortest-form integers and lengths, no tags, at
-most 64 nesting levels, duplicate map keys rejected, no trailing bytes;
-these rules mirror the strict decoder of the Dart fido2 consumer. The canonical
+most 64 nesting levels, duplicate map keys rejected and no trailing bytes. The canonical
 encoder is security-relevant because pinUvAuthParam HMACs cover its exact
 output; byte-string contents are redacted from Debug. `cose` parses and
 encodes COSE public keys (ES256 -7/-9, ES384 -35, Ed25519 -8/-19, Ed448 -53, ML-DSA-44/65/87
@@ -553,8 +499,7 @@ width for any protocol and a mismatch is rejected card-side); the library
 never authenticates implicitly.
 Enterprise attestation is accepted as a parameter; the firmware may reject
 it. Attestation statements are retained as the raw decoded CBOR map: no
-certificate trust, identity or attestation policy is enforced, consistent
-with the workspace certificate-inspection rule. What remains host-side is
+certificate trust, identity or attestation policy is enforced. What remains host-side is
 WebAuthn ceremony logic: clientDataJSON construction, origin and rpId
 policy, attestation trust decisions and assertion signature verification.
 
@@ -598,8 +543,8 @@ pinUvAuthToken holding `Permissions::AUTHENTICATOR_CONFIG`; a successful
 response must have an empty payload. Construction enforces
 `MIN_MIN_PIN_LENGTH` (4) and `MAX_MIN_PIN_LENGTH_RP_IDS` (4) before any I/O.
 All three subcommands are persistent configuration changes. Enabling alwaysUv
-requires user verification on every CTAP2 operation and on 3.1.0 firmware
-disables the legacy U2F/CTAP1 interface entirely (see `ctap::u2f`). The
+requires user verification on CTAP2 and disables U2F registration and
+authentication on 3.1.x. The
 long-touch-for-reset option makes a reset require holding the touch for up to
 30 seconds, and because the reset wait loop is not skipped over NFC, an NFC
 reset then always times out; only a full authenticatorReset reverses it.
@@ -636,9 +581,8 @@ design (the one case where 6985 is not an error), an invalid handle or app-ID
 mismatch fails with 6A80 as an error rather than `Ok(false)`, and a success
 status fails as InvalidResponse. With alwaysUv enabled the firmware answers
 REGISTER and AUTHENTICATE with 6D00 (UnsupportedFeature); VERSION still
-answers. The registration's raw DER attestation certificate is length-framed
-only and preserved without validation, consistent with the workspace
-certificate-inspection rule.
+answers on 3.1.x. The registration returns the original DER attestation
+certificate for the caller to validate.
 
 `ctap::hmacsecret` implements the hmac-secret extension. The makeCredential
 declaration (`MakeCredentialParams::hmac_secret`, a boolean both ways,
@@ -679,7 +623,7 @@ Cancelling an active operation discards progress; cancel after failure is a no-o
 Taking the result transfers ownership. Admin also exposes confirmed-write progress; other standalone operations expose no partial success.
 Binding getters copy by index without introducing result handles.
 
-## Errors, secrets and dependency reuse
+## Errors and secrets
 
 Errors retain kind, phase, raw status when present, credential reference and reported
 retries. Interpret status in command context: SELECT NotFound differs from a missing
@@ -691,12 +635,6 @@ Redact secrets/APDUs from Debug and logs. `SecretBytes` zeroizes working storage
 including old allocations replaced during growth. Applications own transport/FFI
 copies; immutable UI strings cannot promise erasure. Secret results remain owned
 until take/drop and must not be logged.
-
-Reuse `thiserror`, `zeroize`, RustCrypto block/curve/DER/SPKI libraries and bounded
-`flate2` decompression. Add dependencies with their first concrete use, minimal
-features, compatible MSRV/licenses and checked advisories. No OS RNG or transport
-features in core; randomness is caller-supplied. Native/wasm dependency checks enforce
-these boundaries. Package reuse does not establish device support.
 
 ## Bindings
 
@@ -738,22 +676,15 @@ C callers set `CNK_PIV_USE_EXISTING` in operation options;
 access descriptors must then be empty. Explicit credential and management-auth
 operations still send their requested authentication, but omit SELECT. Other
 applets and standalone probe/bootstrap/selected-only factories reject the flag.
-Default/null options retain previous behavior. Read APIs with no C access
+NULL options select the applet by default. Read APIs with no C access
 argument also honor this flag for public object and certificate reads.
 
-This policy is not proof of authentication: firmware authorizes the actual
-command, and the host retains session policy and reservation checks. Hold one
-PC/SC transaction from SELECT through authentication and dependent operations.
-For concurrent profile refresh, hold the profile lock only during synchronous
-factory construction; factories copy their inputs before releasing it. No
-profile lock may survive into card I/O. Failed unlock discards the provisional
-operation before execution. There is no separate selected-context allocation.
-Inputs are copied versioned descriptors; errors are caller-owned POD; results
-use query-size/copy. Freeing the source profile cannot invalidate an operation.
-There is no init/finalize, result/error/key handle, borrowed internal pointer or
-thread-local last_error. Semantic integer enums are distinct from wire IDs. Use
-`cnk_profile_piv_algorithm_from_wire` for profile-aware conversion; resolution
-does not replace the operation factory's capability checks.
+Firmware authorizes each command. Hold one PC/SC transaction from SELECT through
+authentication and dependent operations. If you share a profile across threads,
+keep it live through factory construction. Each operation owns the profile data
+and input descriptors it needs. Errors use caller-owned structs and results use
+size queries and copies. Use `cnk_profile_piv_algorithm_from_wire` to convert a
+wire ID to a C algorithm constant.
 `cnk_profile_piv_require_algorithm` checks observed PIV and semantic key support
 locally, preserving Unsupported versus Unknown errors without authenticating or
 retaining state. Factories still revalidate their complete operation policy.
@@ -780,23 +711,19 @@ key-usage policy; consumers such as PKCS#11/cardmod retain their own mapping and
 operation admission rules. Algorithm/peer/ciphertext validation and card PIN
 policy continue to apply, including on authentication and signature slots.
 
-For raw PIV-object compatibility APIs, raw-container factories
-validate and preserve the complete 53/7E read response and accept one complete
-53 container for writes. Normalized value factories remain unchanged. This
-keeps ADMIN DATA/PRINTED and certificate write framing consistent without
-reintroducing TLV parsing into consumers; malformed/trailing containers fail
-before a write operation is exposed.
+Raw-container PIV operations return the complete 53/7E read response and accept
+one complete 53 container for writes. Malformed write containers and trailing
+bytes fail before execution.
 
 The C ABI builds the PIV, Admin, OATH and OpenPGP applet factories by
 default; NDEF and CTAP have no C factories yet and remain Rust-only.
 Embedders that set
-`default-features = false, features = ["piv"]` retain PIV and device probing,
-but exclude Admin operation, OATH and OpenPGP C factories and their erased
-operation variants. This is a link-time API subset: declarations in the common
-header for an excluded applet have no corresponding symbols in that build.
+`default-features = false, features = ["piv"]` get PIV and device-probe entry
+points. Link against the default build to use other applet declarations in
+the common header.
 PIV is the baseline C ABI; these flags do not disable its factories.
 
-## Consumer capability and protection boundaries
+## PIV capabilities and management-key protection
 
 `cnk_profile_piv_capabilities` returns immutable algorithm/feature masks and message
 limits from the same profile used by operation factories. Supported and unknown

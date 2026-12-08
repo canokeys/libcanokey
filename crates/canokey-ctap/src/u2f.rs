@@ -20,7 +20,9 @@
 //!
 //! # CanoKey firmware notes
 //!
-//! - When alwaysUv is enabled (see the `config` module, feature
+//! - On 4.0.x, all U2F commands return 6D00
+//!   ([`ErrorKind::UnsupportedFeature`]). Use CTAP2 on that firmware.
+//! - On 3.1.x, when alwaysUv is enabled (see the `config` module, feature
 //!   `clientpin`), REGISTER and AUTHENTICATE are rejected with 6D00, which
 //!   the generic ISO status mapping classifies as
 //!   [`ErrorKind::UnsupportedFeature`]. VERSION still answers.

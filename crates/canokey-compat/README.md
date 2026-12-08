@@ -2,15 +2,11 @@
 
 CanoKey firmware compatibility rules and immutable capability profiles.
 
-This crate normalizes device observations (firmware text, PIV application
-version, algorithm configuration, discovery warnings) into a caller-owned,
-immutable `DeviceProfile`, and answers compatibility questions against an
-audited firmware matrix covering releases 1.3 through 3.1.0. Every answer is a
-`CapabilityStatus` pairing a three-valued `Support` decision with its
-`Evidence` provenance; `Unknown` is deliberately distinct from `Unsupported`.
-It also defines semantic `Algorithm` identifiers, firmware-version parsing,
-and PIV wire-ID mappings. The crate performs no device I/O: probing a card is
-the facade's job.
+Build a `DeviceProfile` from the device's firmware text, PIV version and
+algorithm configuration. Use it to resolve PIV algorithm IDs and query
+capabilities on supported historical firmware and the 3.1.x and 4.0.x series.
+Each `CapabilityStatus` reports `Supported`, `Unsupported` or `Unknown` along
+with the evidence behind the decision.
 
 Most applications should depend on the
 [`canokey`](https://crates.io/crates/canokey) facade crate instead, which

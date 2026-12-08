@@ -4,7 +4,7 @@ OpenPGP card applet operations for CanoKey, in pure Rust: data-object and
 certificate reads/writes, explicit PW1/PW3 password verification and
 management, touch policies and retry limits, key generation and import with
 SPKI public-key export, signing, PKCS#1 v1.5 decipher and ECDH/X25519
-derivation.
+derivation. Firmware 4.0.x adds Ed448 signing and X448 derivation.
 
 The crate only builds complete command APDUs and parses complete responses
 (data plus status words). Callers own the transport: send each command, return
@@ -21,10 +21,7 @@ on `canokey-openpgp` directly only when you compose your own probing or need
 the OpenPGP-specific types.
 
 - API documentation: <https://docs.rs/canokey-openpgp>
-- Repository: <https://github.com/canokeys/libcanokey>, with a facade-level
-  example at `crates/canokey/examples/openpgp.rs` and offline transcripts in
-  `crates/canokey-openpgp/tests/operations.rs`
-- Full ownership, execution and error contracts: `docs/design/api-design.md`
-  in the repository
+- [Runnable example](https://github.com/canokeys/libcanokey/blob/main/crates/canokey/examples/openpgp.rs)
+- [OpenPGP integration contract](https://github.com/canokeys/libcanokey/blob/main/docs/design/api-design.md#openpgp)
 
 License: Apache-2.0

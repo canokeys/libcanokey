@@ -48,14 +48,11 @@ fn sm2_valid(s: Sm2Configuration) -> Result<(), Error> {
 
 /// Build an Admin operation, copying only required profile evidence and owning inputs.
 ///
-/// Baseline commands cover audited 1.3–3.1.0; individual requests and layouts
-/// have independent capability gates. Old configuration/flash reads require PIN;
-/// NFC reads require PIN on 3.0.0. PASS configuration/slot reads (INS 43)
-/// require PIN on every firmware that implements them: the firmware PIN gate
-/// predates the commands themselves, and the commands exist only from 3.0.0
+/// Request availability and response layouts depend on the firmware profile.
+/// Old configuration and flash reads require PIN, as do NFC reads on 3.0.0.
+/// PASS configuration and slot reads require PIN on all supported versions
 /// ([`Capability::AdminPassConfig`]). Legacy SM2 identifier bytes stay uninterpreted.
-/// SELECT
-/// occurs once; `Some(pin)` causes explicit VERIFY before the request. Protected
+/// The operation selects Admin once. `Some(pin)` sends VERIFY before the request. Protected
 /// requests require it. PinStatus and FactoryReset reject a PIN to prevent hidden
 /// credential attempts. Patches are sequential, not atomic; confirmed writes remain
 /// in `Operation::progress` after failure. Cancel/drop never roll back or send I/O.

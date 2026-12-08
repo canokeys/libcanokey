@@ -2,57 +2,43 @@
 use super::*;
 use piv_mutation::{piv_access, piv_options, slot};
 
-pub(super) const LAST_ALGORITHM_CODE: u32 = 19;
+// Keep these semantic codes in sync with CNK_ALGORITHM_* in canokey.h.
+pub(super) const ALGORITHM_CODES: [(u32, piv::Algorithm); 19] = [
+    (1, piv::Algorithm::Rsa1024),
+    (2, piv::Algorithm::Rsa2048),
+    (3, piv::Algorithm::Rsa3072),
+    (4, piv::Algorithm::Rsa4096),
+    (5, piv::Algorithm::EccP256),
+    (6, piv::Algorithm::EccP384),
+    (7, piv::Algorithm::EccP521),
+    (8, piv::Algorithm::Secp256k1),
+    (9, piv::Algorithm::Sm2),
+    (10, piv::Algorithm::Ed25519),
+    (11, piv::Algorithm::X25519),
+    (12, piv::Algorithm::MlDsa65),
+    (13, piv::Algorithm::MlKem768),
+    (14, piv::Algorithm::MlDsa44),
+    (15, piv::Algorithm::MlKem512),
+    (16, piv::Algorithm::MlDsa87),
+    (17, piv::Algorithm::MlKem1024),
+    (18, piv::Algorithm::Ed448),
+    (19, piv::Algorithm::X448),
+];
 
 pub(super) fn algorithm(value: u32) -> Result<piv::Algorithm, u32> {
-    use piv::Algorithm::*;
-    match value {
-        1 => Ok(Rsa1024),
-        2 => Ok(Rsa2048),
-        3 => Ok(Rsa3072),
-        4 => Ok(Rsa4096),
-        5 => Ok(EccP256),
-        6 => Ok(EccP384),
-        7 => Ok(EccP521),
-        8 => Ok(Secp256k1),
-        9 => Ok(Sm2),
-        10 => Ok(Ed25519),
-        11 => Ok(X25519),
-        12 => Ok(MlDsa65),
-        13 => Ok(MlKem768),
-        14 => Ok(MlDsa44),
-        15 => Ok(MlKem512),
-        16 => Ok(MlDsa87),
-        17 => Ok(MlKem1024),
-        18 => Ok(Ed448),
-        19 => Ok(X448),
-        _ => Err(ARG),
-    }
+    ALGORITHM_CODES
+        .into_iter()
+        .find_map(|(code, algorithm)| (code == value).then_some(algorithm))
+        .ok_or(ARG)
 }
+
 pub(super) fn algorithm_code(value: piv::Algorithm) -> u32 {
-    use piv::Algorithm::*;
-    match value {
-        Rsa1024 => 1,
-        Rsa2048 => 2,
-        Rsa3072 => 3,
-        Rsa4096 => 4,
-        EccP256 => 5,
-        EccP384 => 6,
-        EccP521 => 7,
-        Secp256k1 => 8,
-        Sm2 => 9,
-        Ed25519 => 10,
-        X25519 => 11,
-        MlDsa65 => 12,
-        MlKem768 => 13,
-        MlDsa44 => 14,
-        MlKem512 => 15,
-        MlDsa87 => 16,
-        MlKem1024 => 17,
-        Ed448 => 18,
-        X448 => 19,
-    }
+    ALGORITHM_CODES
+        .into_iter()
+        .find_map(|(code, algorithm)| (algorithm == value).then_some(code))
+        .expect("PIV algorithm must have a C ABI code")
 }
+
 /// Copied key-generation/import parameters; uses CNK_ALGORITHM_* constants.
 #[repr(C)]
 pub struct CnkKeyParameters {

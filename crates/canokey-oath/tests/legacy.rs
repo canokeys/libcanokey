@@ -242,7 +242,7 @@ fn old_modern_firmware_uses_modern_select_and_truncated_calculate() {
     }
 }
 #[test]
-fn challenge_response_requires_pinned_3_1_evidence() {
+fn challenge_response_rejects_unsupported_and_unknown_firmware() {
     for request in [
         Request::GetSerial,
         Request::ChallengeResponseHmac {

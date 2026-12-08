@@ -352,9 +352,8 @@ fn result(request: &Request, data: SecretBytes, legacy: bool) -> Result<Outcome,
 /// 0x10/0x30/0x38). The firmware dispatches them before its access-validation
 /// gate, so the machine sends SELECT then the command without VALIDATE even
 /// when the applet reports an access challenge; supplying an access key is
-/// rejected with InvalidArgument. They require the pinned 3.1 evidence
-/// ([`Capability::OathChallengeResponse`]): audited 1.5.2 and 2.0.1 sources
-/// lack the dispatch.
+/// rejected with InvalidArgument. They require 3.1.x or 4.0.x firmware
+/// ([`Capability::OathChallengeResponse`]).
 ///
 /// # Errors
 /// Capability, input and known command-budget errors fail before execution.

@@ -250,7 +250,7 @@ pub(crate) fn prepare_retry_reset(
     )
 }
 /// Replace the complete algorithm-ID configuration with explicit management access.
-/// The complete map is ten bytes on 3.1.x and twelve bytes on 4.0.x. A different
+/// The complete map is ten bytes on 3.1.x and sixteen bytes on 4.0.x. A different
 /// length fails before I/O. Success returns ReprobeRequired. Uncertain writes
 /// also invalidate the caller's profile. Reprobe before using the wire IDs.
 pub fn set_algorithm_config(

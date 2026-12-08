@@ -59,7 +59,7 @@
 //! [`u2f`] implements the legacy CTAP1 raw commands (REGISTER, AUTHENTICATE
 //! with its check-only variant, and VERSION) as plain CLA-00 APDUs on the
 //! selected FIDO2 applet, without a `clientpin` gate: no resident keys and
-//! no PIN.
+//! no PIN. Firmware 4.0.x supports CTAP2 and returns `6D00` for U2F commands.
 //!
 //! # hmac-secret extension
 //!

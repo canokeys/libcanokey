@@ -51,6 +51,12 @@ fn compatible_patch_releases_keep_identity_and_series_rules() {
                 Evidence::FirmwareMatrix
             );
         }
+        assert_eq!(
+            profile
+                .capability(Capability::PivSelectResetsAuthentication)
+                .support,
+            Support::Unsupported
+        );
         assert_eq!(profile.piv_slot_support(0x95).support, Support::Supported);
         assert!(profile.sm2_uses_p1363_signatures());
         assert!(!profile.legacy_explicit_le());
@@ -182,5 +188,20 @@ fn firmware_4_0_resolves_the_final_map_and_validates_custom_ids() {
     for invalid in [MAP_4_0[9], 0, 0x03, 0xff] {
         custom[15] = invalid;
         assert!(AlgorithmConfig::parse(&custom).is_err());
+    }
+}
+
+#[test]
+fn firmware_4_0_requires_the_observed_map_to_decode_configurable_ids() {
+    let profile =
+        DeviceProfile::from_observations(DeviceObservations::new(b"4.0.0".to_vec())).unwrap();
+    let partial = profile_with_map("4.0.0", &MAP_3_1);
+    for profile in [&profile, &partial] {
+        assert_eq!(profile.algorithm_wire_id(Algorithm::Ed25519), None);
+        assert_eq!(profile.algorithm_from_wire_id(0xe0), None);
+        assert_eq!(
+            profile.algorithm_from_wire_id(0x11),
+            Some(Algorithm::EccP256)
+        );
     }
 }

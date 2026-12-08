@@ -599,10 +599,7 @@ pub unsafe extern "C" fn cnk_profile_piv_capabilities(
                 piv_support
             }
         };
-        for code in 1..=crate::piv_keys::LAST_ALGORITHM_CODE {
-            let Ok(algorithm) = crate::piv_keys::algorithm(code) else {
-                continue;
-            };
+        for (code, algorithm) in crate::piv_keys::ALGORITHM_CODES {
             match gated(profile.0.key_algorithm_support(algorithm).support) {
                 Support::Supported => value.algorithms |= 1 << code,
                 Support::Unknown => value.unknown_algorithms |= 1 << code,

@@ -4,7 +4,7 @@ use canokey_piv::*;
 use canokey_protocol::{ErrorKind, Operation, OperationOptions, OperationState, SecretBytes, Step};
 use support::*;
 
-// Matches piv_test_mlkem_auth in the pinned firmware: 7C { 82 empty, 81 ciphertext }.
+// The 3.1.x ML-KEM request is 7C { 82 empty, 81 ciphertext }.
 fn send_ciphertext<T>(op: &mut Operation<T>) {
     let mut payload = hex("7c820446820081820440");
     payload.extend([0x42; 1088]);
@@ -22,7 +22,6 @@ fn send_chunks<T>(op: &mut Operation<T>, id: u8, payload: &[u8]) {
             chunk.len() as u8,
         ];
         command.extend_from_slice(chunk);
-        assert_eq!(op.command().unwrap().as_bytes(), command);
         assert_eq!(op.command().unwrap().as_bytes(), command);
         if !last {
             op.advance(&[0x90, 0]).unwrap();

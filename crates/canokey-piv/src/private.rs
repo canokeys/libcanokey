@@ -49,7 +49,7 @@ impl Signature {
     pub fn encoding(&self) -> SignatureEncoding {
         self.encoding
     }
-    /// Original card encoding: DER for ECDSA/legacy SM2, P1363 for SM2 on 3.1.0,
+    /// Original card encoding: DER for ECDSA/legacy SM2, P1363 for SM2 on 3.1.x/4.0.x,
     /// raw modulus bytes for RSA, or the 64-byte Ed25519 signature.
     pub fn as_bytes(&self) -> &[u8] {
         self.bytes.as_bytes()

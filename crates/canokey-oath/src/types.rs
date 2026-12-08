@@ -233,10 +233,8 @@ pub enum Request {
     /// OATH applet; used by KeePassXC-style challenge-response clients. The
     /// firmware dispatches this command before the OATH access-validation
     /// gate, so it works even when an access code is installed; `access` must
-    /// be None. Evidence: present in the pinned 3.1 firmware (canokey-core
-    /// 9e77287); the audited 1.5.2 (b16e8c5) and 2.0.1 (be6325b) sources
-    /// route INS 0x01 only to PUT, so construction requires
-    /// [`canokey_compat::Capability::OathChallengeResponse`].
+    /// be None. Requires 3.1.x or 4.0.x firmware
+    /// ([`canokey_compat::Capability::OathChallengeResponse`]).
     GetSerial,
     /// Vendor extension HMAC-SHA1 challenge-response (INS 0x01, P1 0x30/0x38)
     /// answered by the OATH applet from a PASS HMAC-SHA1 slot; used by

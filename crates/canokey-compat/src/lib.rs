@@ -167,12 +167,8 @@ pub enum Capability {
     /// OATH SET DEFAULT accepts two touch slots and an append-enter flag from
     /// 3.0.0. Older firmware accepts only the single-slot, no-enter form.
     OathSetDefaultSlots,
-    /// OATH applet answers the vendor extension commands (INS 01 with P1
-    /// 10/30/38) dispatched before its access-validation gate; covers both the
-    /// serial read and the PASS HMAC-SHA1 challenge-response. Audited 1.5.2 and
-    /// 2.0.1 sources route INS 01 only to PUT; the dispatch appears in the
-    /// pinned 3.1 evidence (introduced by canokey-core b0416d7, in no release
-    /// tag).
+    /// OATH serial and PASS HMAC-SHA1 challenge-response commands on 3.1.x
+    /// and 4.0.x. Both commands work without OATH access validation.
     OathChallengeResponse,
     /// Baseline Admin commands; layouts and newer commands have separate gates.
     Admin,
@@ -188,18 +184,16 @@ pub enum Capability {
     AdminLegacyOpenPgpTouch,
     /// CTAP and PASS resets introduced in 3.0.
     AdminCtapPassReset,
-    /// Admin PASS configuration read/write (INS 43/44), introduced in 3.0.0
-    /// (canokey-core 7cb33508 `ADMIN_INS_READ/WRITE_PASS_CONFIG`) and present
-    /// through the pinned 3.1.0; absent at 2.0.1. Every firmware with these
-    /// commands dispatches them behind the Admin-PIN gate.
+    /// Admin PASS configuration read/write (INS 43/44), introduced in 3.0.0.
+    /// Both commands require Admin PIN authorization.
     AdminPassConfig,
     /// Vendor NFC switch introduced in 3.0.
     AdminNfc,
     /// Reading NFC status without Admin PIN from 3.0.1.
     AdminPublicNfcStatus,
-    /// Public Admin configuration/flash reads in the pinned 3.1 layout.
+    /// Public Admin configuration and flash reads on 3.1.x and 4.0.x.
     AdminPublicConfiguration,
-    /// Applet usage, core commit and feature-mask configuration in pinned 3.1.
+    /// Applet usage, core commit and feature-mask configuration on 3.1.x and 4.0.x.
     AdminExtendedConfiguration,
     /// CTAP SM2 configuration read introduced in 3.0.
     AdminSm2,
@@ -207,7 +201,8 @@ pub enum Capability {
     AdminLegacySm2,
     /// Observed PIV applet availability.
     Piv,
-    /// PIV SELECT clears PIN and management authentication from 2.0 onward.
+    /// Re-selecting PIV clears PIN and management authentication on 2.x and 3.0.x.
+    /// The 3.1.x and 4.0.x release series preserve those grants on re-selection.
     PivSelectResetsAuthentication,
     /// PIV metadata command availability.
     Metadata,
@@ -233,11 +228,8 @@ pub enum Capability {
     RetryReset,
     /// Replacement of the complete algorithm configuration.
     AlgorithmConfigWrite,
-    /// PIV INS EE algorithm-extension read (P1 01) requires management-key
-    /// authentication. At 3.0.0 (canokey-core 7cb33508) `piv_algorithm_extension`
-    /// gates both the read and the write behind `in_admin_status`; the pinned
-    /// 3.1.0 evidence (9e77287) gates only the write, leaving the read
-    /// unauthenticated.
+    /// PIV INS EE algorithm-extension reads require management authorization
+    /// on 3.0.x. The 3.1.x and 4.0.x series require it only for writes.
     PivProtectedAlgorithmConfigRead,
     /// SM2 key agreement with separate peer static and ephemeral points.
     Sm2Agreement,
@@ -620,7 +612,7 @@ impl DeviceProfile {
         match feature {
             Capability::PivReset => return self.firmware_range((1, 3, 0), (3, 1, 0)),
             Capability::PivSelectResetsAuthentication => {
-                return self.firmware_range((2, 0, 0), (3, 1, 0))
+                return self.firmware_range((2, 0, 0), (3, 0, 3))
             }
             Capability::ObjectWrites => return self.firmware_range((1, 3, 0), (3, 1, 0)),
             Capability::ObjectWriteChaining => return self.firmware_range((1, 3, 0), (3, 1, 0)),
@@ -880,7 +872,7 @@ impl DeviceProfile {
     /// reserved AES-management/randomized-signing IDs never resolve as extensions,
     /// even if malformed configuration observations assign them. Raw bytes remain
     /// available through algorithm_config; older layouts retain their own IDs.
-    /// On 4.0.x the complete map enables extension ID resolution, 03 is
+    /// On 4.0.x, configurable IDs require a complete observed map. ID 03 is
     /// reserved and 06 can be assigned to an extension.
     pub fn algorithm_wire_id(&self, algorithm: Algorithm) -> Option<u8> {
         match algorithm {
@@ -889,7 +881,7 @@ impl DeviceProfile {
             Algorithm::EccP256 => Some(0x11),
             Algorithm::EccP384 => Some(0x14),
             _ => {
-                if self.config.is_some() {
+                if self.config.is_some() || self.is_4_0_series() {
                     return self.extension_wire_id(algorithm);
                 }
                 let legacy = self.info.firmware.as_ref().is_some_and(|f| {

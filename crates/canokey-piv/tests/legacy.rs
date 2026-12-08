@@ -162,3 +162,15 @@ fn legacy_reset_never_exhausts_retries_or_assumes_select_logged_out() {
     );
     assert!(op.command().is_err());
 }
+
+#[test]
+fn piv_reselection_clears_authentication_on_2_x_and_3_0_x() {
+    for firmware in ["2.0.0", "2.0.1", "3.0.0", "3.0.3"] {
+        assert_eq!(
+            profile(firmware)
+                .capability(Capability::PivSelectResetsAuthentication)
+                .support,
+            Support::Supported
+        );
+    }
+}

@@ -18,9 +18,7 @@ orchestrate the Admin conversation yourself.
 ## Documentation and examples
 
 - API reference: <https://docs.rs/canokey-admin>
-- The crate-level rustdoc contains a runnable quick-start example built from a
-  recorded transcript; `tests/operations.rs` in the repository holds further
-  golden transcripts and failure-path examples.
-- Full API contracts: `docs/design/api-design.md` in the repository.
+- [Runnable example](https://github.com/canokeys/libcanokey/blob/main/crates/canokey/examples/admin.rs)
+- [Admin integration contract](https://github.com/canokeys/libcanokey/blob/main/docs/design/api-design.md#admin)
 
 License: Apache-2.0
