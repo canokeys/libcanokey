@@ -12,14 +12,14 @@ Requires Rust 1.85 or later. Add the `canokey` crate for device probing and
 the PIV, FIDO2, OpenPGP, OATH, Admin and NDEF APIs.
 
 ```sh
-cargo add canokey@0.1.6
+cargo add canokey@0.1.7
 ```
 
 ### C
 
 Build from the release source with Cargo. Include `canokey.h` and link
 against `canokey_c` from `target/release`. The C ABI is experimental and
-covers PIV, OpenPGP, OATH and Admin. [Release source](https://github.com/canokeys/libcanokey/releases/tag/v0.1.6)
+covers PIV, OpenPGP, OATH and Admin. [Release source](https://github.com/canokeys/libcanokey/releases/tag/v0.1.7)
 · [Header](crates/canokey-c/include/canokey.h)
 
 ```sh
@@ -59,7 +59,7 @@ can still have changed the card.
 | Applet | Operations |
 | --- | --- |
 | PIV | PIN/PUK, management authentication, keys and certificates, signing, RSA decryption, key agreement, ML-KEM decapsulation and F9 attestation-signer management |
-| FIDO2/CTAP | Authenticator info, credential creation, assertions, U2F and hmac-secret. The `clientpin` feature adds ClientPIN, credential management, authenticator configuration and large blobs |
+| FIDO2/CTAP | Authenticator info, credential creation, assertions, hmac-secret and U2F on older firmware. The `clientpin` feature adds ClientPIN, credential management, authenticator configuration and large blobs |
 | OpenPGP | Key generation/import, signing, deciphering, key agreement, password management and certificates |
 | OATH | HOTP and TOTP credentials, calculation and touch slots |
 | Admin | Device identity, PIN, NFC/NDEF configuration, PASS slots and applet resets |
@@ -67,12 +67,9 @@ can still have changed the card.
 
 Enable `x509` to inspect certificates or `serde` to serialize the inspection
 results. Certificate trust and validity checks belong to the application.
-[Rust API](https://docs.rs/canokey/0.1.6/canokey/) · [Certificate inspection](https://docs.rs/x509-info/0.1.1/)
+[Rust API](https://docs.rs/canokey/0.1.7/canokey/) · [Certificate inspection](https://docs.rs/x509-info/0.1.1/)
 
 ## Firmware 4.0.x
-
-Use this checkout as a Cargo path dependency or build its C library to use
-the 4.0.x support below.
 
 | Algorithm | Applet | How to select it |
 | --- | --- | --- |
