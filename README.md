@@ -12,14 +12,14 @@ Requires Rust 1.85 or later. Add the `canokey` crate for device probing and
 the PIV, FIDO2, OpenPGP, OATH, Admin and NDEF APIs.
 
 ```sh
-cargo add canokey@0.1.7
+cargo add canokey@0.1.8
 ```
 
 ### C
 
 Build from the release source with Cargo. Include `canokey.h` and link
 against `canokey_c` from `target/release`. The C ABI is experimental and
-covers PIV, OpenPGP, OATH and Admin. [Release source](https://github.com/canokeys/libcanokey/releases/tag/v0.1.7)
+covers PIV, OpenPGP, OATH and Admin. [Release source](https://github.com/canokeys/libcanokey/releases/tag/v0.1.8)
 · [Header](crates/canokey-c/include/canokey.h)
 
 ```sh
@@ -67,7 +67,7 @@ can still have changed the card.
 
 Enable `x509` to inspect certificates or `serde` to serialize the inspection
 results. Certificate trust and validity checks belong to the application.
-[Rust API](https://docs.rs/canokey/0.1.7/canokey/) · [Certificate inspection](https://docs.rs/x509-info/0.1.1/)
+[Rust API](https://docs.rs/canokey/0.1.8/canokey/) · [Certificate inspection](https://docs.rs/x509-info/0.1.1/)
 
 ## Firmware 4.0.x
 
