@@ -92,7 +92,8 @@ pub struct CnkError {
 pub struct CnkOptions {
     /// Caller-supplied size in bytes; must include the entire supported struct prefix.
     pub struct_size: u32,
-    /// CNK_ALLOW_EXTENDED; PIV factories also accept CNK_PIV_USE_EXISTING.
+    /// CNK_ALLOW_EXTENDED. Selected PIV factories accept CNK_PIV_USE_EXISTING.
+    /// Classic PIV sign/decrypt also accept CNK_PIV_ALLOW_LEGACY_DEFAULT_IDS.
     pub flags: u32,
     /// Maximum physical command bytes, including header and Lc/Le.
     pub max_command_bytes: u32,

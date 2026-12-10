@@ -491,7 +491,14 @@ pub fn batch(
                 algorithm,
                 input,
             } => mapped(
-                private::prepare_sign(profile, slot, algorithm, input, options)?,
+                private::prepare_sign(
+                    profile,
+                    slot,
+                    algorithm,
+                    input,
+                    options,
+                    keys::KeyIdPolicy::Observed,
+                )?,
                 BatchItem::Signature,
             ),
             BatchRequest::SignStreaming { slot, input } => mapped(
@@ -503,7 +510,14 @@ pub fn batch(
                 algorithm,
                 ciphertext,
             } => mapped(
-                private::prepare_decrypt(profile, slot, algorithm, ciphertext, options)?,
+                private::prepare_decrypt(
+                    profile,
+                    slot,
+                    algorithm,
+                    ciphertext,
+                    options,
+                    keys::KeyIdPolicy::Observed,
+                )?,
                 BatchItem::Bytes,
             ),
             BatchRequest::Derive {

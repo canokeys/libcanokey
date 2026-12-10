@@ -1,5 +1,6 @@
 use canokey_compat::{
-    Capability, DeviceObservations, DeviceProfile, Evidence, PivApplicationVersion, Support,
+    AlgorithmConfig, Capability, CompatibilityWarning, DeviceObservations, DeviceProfile, Evidence,
+    PivApplicationVersion, Support,
 };
 use canokey_piv::*;
 use canokey_protocol::{ErrorKind, SecretBytes};
@@ -161,6 +162,182 @@ fn legacy_reset_never_exhausts_retries_or_assumes_select_logged_out() {
         ErrorKind::SecurityStatusNotSatisfied
     );
     assert!(op.command().is_err());
+}
+
+#[test]
+fn legacy_rsa_fallback_uses_one_extended_command_and_keeps_the_card_error() {
+    let mut extended = canokey_protocol::OperationOptions::default();
+    extended.exchange.allow_extended = true;
+    extended.exchange.max_command_bytes = 1024;
+    for (version, id) in [("2.0.1", 0x51), ("3.0.0", 0x16), ("3.0.3", 0x16)] {
+        let profile = profile(version);
+        let algorithm = Algorithm::Rsa4096;
+        let input = || SecretBytes::new(vec![42; 512]);
+        assert_eq!(
+            profile.key_algorithm_support(algorithm).support,
+            Support::Unknown
+        );
+        let status = profile.piv_sign_decrypt_algorithm_support(algorithm);
+        assert_eq!(
+            (status.support, status.evidence),
+            (Support::Supported, Evidence::FirmwareMatrix)
+        );
+        assert_eq!(
+            decrypt(
+                &profile,
+                Slot::KeyManagement,
+                algorithm,
+                input(),
+                Access::Existing,
+                extended
+            )
+            .unwrap_err()
+            .kind,
+            ErrorKind::CapabilityUnknown
+        );
+        assert_eq!(
+            decrypt_with_legacy_defaults(
+                &profile,
+                Slot::KeyManagement,
+                algorithm,
+                input(),
+                Access::Existing,
+                Default::default()
+            )
+            .unwrap_err()
+            .kind,
+            ErrorKind::LimitExceeded
+        );
+        let mut op = decrypt_with_legacy_defaults(
+            &profile,
+            Slot::KeyManagement,
+            algorithm,
+            input(),
+            Access::Existing,
+            extended,
+        )
+        .unwrap();
+        op.start().unwrap();
+        let command = op.command().unwrap().as_bytes();
+        assert_eq!(&command[..7], &[0, 0x87, id, 0x9d, 0, 2, 10]);
+        assert_eq!(
+            &command[7..17],
+            &[0x7c, 0x82, 2, 6, 0x82, 0, 0x81, 0x82, 2, 0]
+        );
+        assert_eq!(&command[529..], &[1, 0]);
+        let error = op.advance(&[0x6a, 0x86]).unwrap_err();
+        assert_eq!(error.status_word.unwrap().raw(), 0x6a86);
+        assert_eq!(error.phase, canokey_protocol::Phase::Command);
+        assert!(op.command().is_err());
+    }
+}
+
+#[test]
+fn legacy_ed25519_fallback_preserves_firmware_gates_and_observed_ids() {
+    let algorithm = Algorithm::Ed25519;
+    let message = || SignInput::Message(SecretBytes::new(b"message".to_vec()));
+    for (version, expected) in [
+        ("2.0.1", Support::Unsupported),
+        ("3.0.0", Support::Unsupported),
+        ("3.0.1", Support::Supported),
+        ("3.0.3", Support::Supported),
+        ("3.1.0", Support::Unknown),
+        ("3.2.0", Support::Unknown),
+    ] {
+        let profile = profile(version);
+        assert_eq!(
+            profile
+                .piv_sign_decrypt_algorithm_support(algorithm)
+                .support,
+            expected,
+            "{version}"
+        );
+    }
+    let legacy = profile("2.0.1").with_legacy_piv_extensions(false).unwrap();
+    assert_eq!(
+        legacy
+            .piv_sign_decrypt_algorithm_support(Algorithm::Rsa4096)
+            .support,
+        Support::Unsupported
+    );
+
+    for observed in [None, Some(0x55)] {
+        let mut observations = DeviceObservations::new(b"3.0.3".to_vec());
+        observations.piv_version = Some(PivApplicationVersion([5, 7, 0]));
+        if let Some(id) = observed {
+            observations.algorithm_config =
+                Some(AlgorithmConfig::parse(&[1, id, 5, 0x16, 0xe1, 0x53, 0x54]).unwrap());
+        } else {
+            observations
+                .warnings
+                .push(CompatibilityWarning::OptionalCommandNeedsAuthentication(
+                    "algorithm_config",
+                ));
+        }
+        let profile = DeviceProfile::from_observations(observations).unwrap();
+        let mut op = sign_with_legacy_defaults(
+            &profile,
+            Slot::Signature,
+            algorithm,
+            message(),
+            Access::Pin(Pin::from_bytes(b"123456").unwrap()),
+            Default::default(),
+        )
+        .unwrap();
+        op.start().unwrap();
+        op.advance(&[0x90, 0]).unwrap();
+        assert_eq!(&op.command().unwrap().as_bytes()[..4], &[0, 0x20, 0, 0x80]);
+        op.advance(&[0x90, 0]).unwrap();
+        assert_eq!(
+            &op.command().unwrap().as_bytes()[..4],
+            &[0, 0x87, observed.unwrap_or(0xe0), 0x9c]
+        );
+        let mut response = vec![0x7c, 66, 0x82, 64];
+        response.extend([0x42; 64]);
+        response.extend([0x90, 0]);
+        op.advance(&response).unwrap();
+        assert_eq!(op.result().unwrap().as_bytes(), &[0x42; 64]);
+        if observed.is_none() {
+            let parameters = KeyParameters::new(Slot::Signature, algorithm);
+            assert_eq!(
+                generate_key(&profile, parameters, access(), Default::default())
+                    .unwrap_err()
+                    .kind,
+                ErrorKind::CapabilityUnknown
+            );
+            let parameters = KeyParameters::new(Slot::Signature, algorithm);
+            assert_eq!(
+                import_key(
+                    &profile,
+                    parameters,
+                    PrivateKeyMaterial::ed25519_seed(&[1; 32]).unwrap(),
+                    access(),
+                    Default::default()
+                )
+                .unwrap_err()
+                .kind,
+                ErrorKind::CapabilityUnknown
+            );
+        }
+    }
+
+    let mut observations = DeviceObservations::new(b"3.0.3".to_vec());
+    observations.piv_version = Some(PivApplicationVersion([5, 7, 0]));
+    observations.algorithm_config = Some(AlgorithmConfig::parse(&[0; 7]).unwrap());
+    let disabled = DeviceProfile::from_observations(observations).unwrap();
+    assert_eq!(
+        sign_with_legacy_defaults(
+            &disabled,
+            Slot::Signature,
+            algorithm,
+            message(),
+            Access::None,
+            Default::default()
+        )
+        .unwrap_err()
+        .kind,
+        ErrorKind::UnsupportedFeature
+    );
 }
 
 #[test]

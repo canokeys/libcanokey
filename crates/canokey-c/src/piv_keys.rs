@@ -251,8 +251,39 @@ pub(super) unsafe fn piv_input(
     }
     Ok(SecretBytes::new(bytes(data, len)?.to_vec()))
 }
+
+const PIV_ALLOW_LEGACY_DEFAULT_IDS: u32 = 4;
+
+unsafe fn private_options(
+    auth: *const CnkPivAccess,
+    opts: *const CnkOptions,
+    error: *mut CnkError,
+) -> Result<(OperationOptions, piv::Access, bool), u32> {
+    let mut allow_legacy_defaults = false;
+    let mut projected;
+    let opts = if opts.is_null() {
+        opts
+    } else {
+        if (*opts).struct_size < std::mem::size_of::<CnkOptions>() as u32 {
+            return Err(ARG);
+        }
+        projected = *opts;
+        allow_legacy_defaults = projected.flags & PIV_ALLOW_LEGACY_DEFAULT_IDS != 0;
+        projected.flags &= !PIV_ALLOW_LEGACY_DEFAULT_IDS;
+        &projected
+    };
+    Ok((
+        piv_options(opts)?,
+        piv_access(auth, opts, error)?,
+        allow_legacy_defaults,
+    ))
+}
+
 /// Sign an owned input: kind is CNK_SIGN_RSA_BLOCK, CNK_SIGN_DIGEST or CNK_SIGN_MESSAGE.
 /// RSA padding, digest computation and transport are caller responsibilities.
+/// CNK_PIV_ALLOW_LEGACY_DEFAULT_IDS permits an attempt using recognized legacy
+/// RSA-3072/4096 or Ed25519 IDs when configuration is unobserved. The caller
+/// must establish the slot's key. Card rejections retain the original status word.
 /// # Safety
 /// Follow the crate pointer/aliasing contract. profile must be live/non-NULL;
 /// data must cover len bytes. Optional auth/opts/error and nested ranges must be
@@ -271,7 +302,7 @@ pub unsafe extern "C" fn cnk_piv_sign_new(
     error: *mut CnkError,
 ) -> u32 {
     create(out, error, || {
-        let options = piv_options(opts)?;
+        let (options, access, allow_legacy_defaults) = private_options(auth, opts, error)?;
         let data = piv_input(data, len, options, error)?;
         let input = match kind {
             1 => piv::SignInput::RsaEncodedBlock(data),
@@ -279,12 +310,17 @@ pub unsafe extern "C" fn cnk_piv_sign_new(
             3 => piv::SignInput::Message(data),
             _ => return Err(ARG),
         };
-        piv::sign(
+        let sign = if allow_legacy_defaults {
+            piv::sign_with_legacy_defaults
+        } else {
+            piv::sign
+        };
+        sign(
             &profile.as_ref().ok_or(ARG)?.0,
             slot(reference)?,
             algorithm(key_algorithm)?,
             input,
-            piv_access(auth, opts, error)?,
+            access,
             options,
         )
         .map(Inner::Signature)
@@ -292,6 +328,8 @@ pub unsafe extern "C" fn cnk_piv_sign_new(
     })
 }
 /// Perform raw RSA decryption; result bytes are the modulus-sized block, without unpadding.
+/// CNK_PIV_ALLOW_LEGACY_DEFAULT_IDS has the same slot and status requirements as
+/// [`cnk_piv_sign_new`] and permits only RSA fallback IDs here.
 /// # Safety
 /// Follow the crate pointer/aliasing contract. profile must be live/non-NULL;
 /// data must cover len readable bytes; optional auth/opts/error and nested ranges
@@ -309,13 +347,18 @@ pub unsafe extern "C" fn cnk_piv_decrypt_new(
     error: *mut CnkError,
 ) -> u32 {
     create(out, error, || {
-        let options = piv_options(opts)?;
-        piv::decrypt(
+        let (options, access, allow_legacy_defaults) = private_options(auth, opts, error)?;
+        let decrypt = if allow_legacy_defaults {
+            piv::decrypt_with_legacy_defaults
+        } else {
+            piv::decrypt
+        };
+        decrypt(
             &profile.as_ref().ok_or(ARG)?.0,
             slot(reference)?,
             algorithm(key_algorithm)?,
             piv_input(data, len, options, error)?,
-            piv_access(auth, opts, error)?,
+            access,
             options,
         )
         .map(Inner::Object)

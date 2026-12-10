@@ -2,6 +2,7 @@
 use crate::*;
 use canokey_protocol::tlv::TlvWriter;
 use der::{asn1::Uint, Decode, Encode};
+use keys::{key_id, key_id_with_policy, KeyIdPolicy};
 use public_key::{curve_len, rsa_len};
 
 /// Explicit signing input. Constructors own bytes; no host hashing or padding is
@@ -145,24 +146,25 @@ fn digest(algorithm: Algorithm, data: &[u8]) -> Result<SecretBytes, Error> {
 fn command(
     profile: &DeviceProfile,
     slot: Slot,
-    algorithm: Algorithm,
+    id: u8,
     tag: u8,
     input: &[u8],
     options: OperationOptions,
 ) -> Result<LogicalCommand, Error> {
-    let id = keys::key_id(profile, slot, algorithm)?;
     let mut inner = TlvWriter::new(options.limits.max_input_bytes);
     inner.push(Tag::from_bytes(&[0x82])?, &[])?;
     inner.push(Tag::from_bytes(&[tag])?, input)?;
     let mut outer = TlvWriter::new(options.limits.max_input_bytes);
     outer.push(Tag::from_bytes(&[0x7c])?, inner.into_bytes().as_bytes())?;
-    Ok(keys::key_command(
+    let mut command = keys::key_command(
         0x87,
         id,
         slot.reference(),
         outer.into_bytes(),
         !profile.piv_requires_short_apdus(),
-    ))
+    );
+    command.allow_chaining = !profile.piv_general_authenticate_requires_unchained_apdu();
+    Ok(command)
 }
 fn reply(response: ResponseData, limit: usize) -> Result<SecretBytes, Error> {
     response.ensure_success(Phase::Command)?;
@@ -203,7 +205,42 @@ pub fn sign(
     access: Access,
     options: OperationOptions,
 ) -> Result<Operation<Signature>, Error> {
-    let target = prepare_sign(profile, slot, algorithm, input, options)?;
+    let target = prepare_sign(
+        profile,
+        slot,
+        algorithm,
+        input,
+        options,
+        KeyIdPolicy::Observed,
+    )?;
+    access::with_access(profile, access, target, options)
+}
+
+/// Sign with the same input and access rules as [`sign`], allowing fixed or
+/// factory-default IDs for RSA-3072/4096 and Ed25519 on recognized legacy firmware
+/// when no configuration was observed. Observed configuration takes precedence.
+/// The caller must establish that the selected slot holds the requested key.
+/// The operation owns its input and copies the selected ID before returning.
+///
+/// # Errors
+/// Has the same errors as [`sign`]. Card rejection of an assumed ID retains its
+/// original status word. The operation does not retry with another ID.
+pub fn sign_with_legacy_defaults(
+    profile: &DeviceProfile,
+    slot: Slot,
+    algorithm: Algorithm,
+    input: SignInput,
+    access: Access,
+    options: OperationOptions,
+) -> Result<Operation<Signature>, Error> {
+    let target = prepare_sign(
+        profile,
+        slot,
+        algorithm,
+        input,
+        options,
+        KeyIdPolicy::LegacyDefaults,
+    )?;
     access::with_access(profile, access, target, options)
 }
 
@@ -213,6 +250,7 @@ pub(crate) fn prepare_sign(
     algorithm: Algorithm,
     input: SignInput,
     options: OperationOptions,
+    policy: KeyIdPolicy,
 ) -> Result<Sequence<Signature>, Error> {
     let raw = match &input {
         SignInput::RsaEncodedBlock(b) | SignInput::Digest(b) | SignInput::Message(b) => b,
@@ -240,7 +278,8 @@ pub(crate) fn prepare_sign(
         }
         _ => return Err(Error::new(ErrorKind::InvalidArgument)),
     };
-    let command = command(profile, slot, algorithm, 0x81, bytes.as_bytes(), options)?;
+    let id = key_id_with_policy(profile, slot, algorithm, policy)?;
+    let command = command(profile, slot, id, 0x81, bytes.as_bytes(), options)?;
     let encoding = if algorithm == Algorithm::Sm2 && profile.sm2_uses_p1363_signatures() {
         SignatureEncoding::P1363
     } else if curve_len(algorithm).is_some() {
@@ -302,7 +341,42 @@ pub fn decrypt(
     access: Access,
     options: OperationOptions,
 ) -> Result<Operation<SecretBytes>, Error> {
-    let target = prepare_decrypt(profile, slot, algorithm, ciphertext, options)?;
+    let target = prepare_decrypt(
+        profile,
+        slot,
+        algorithm,
+        ciphertext,
+        options,
+        KeyIdPolicy::Observed,
+    )?;
+    access::with_access(profile, access, target, options)
+}
+
+/// Perform a raw RSA private operation as in [`decrypt`], allowing fixed or
+/// factory-default RSA-3072/4096 IDs on recognized legacy firmware when no
+/// configuration was observed. Observed configuration takes precedence. The
+/// caller must establish that the selected slot holds the requested key.
+/// The operation owns its ciphertext and copies the selected ID before returning.
+///
+/// # Errors
+/// Has the same errors as [`decrypt`]. Card rejection of an assumed ID retains
+/// its original status word. The operation does not retry with another ID.
+pub fn decrypt_with_legacy_defaults(
+    profile: &DeviceProfile,
+    slot: Slot,
+    algorithm: Algorithm,
+    ciphertext: SecretBytes,
+    access: Access,
+    options: OperationOptions,
+) -> Result<Operation<SecretBytes>, Error> {
+    let target = prepare_decrypt(
+        profile,
+        slot,
+        algorithm,
+        ciphertext,
+        options,
+        KeyIdPolicy::LegacyDefaults,
+    )?;
     access::with_access(profile, access, target, options)
 }
 
@@ -312,19 +386,14 @@ pub(crate) fn prepare_decrypt(
     algorithm: Algorithm,
     ciphertext: SecretBytes,
     options: OperationOptions,
+    policy: KeyIdPolicy,
 ) -> Result<Sequence<SecretBytes>, Error> {
     let width = rsa_len(algorithm).ok_or_else(|| Error::new(ErrorKind::UnsupportedAlgorithm))?;
     if ciphertext.len() != width {
         return Err(Error::new(ErrorKind::InvalidArgument));
     }
-    let command = command(
-        profile,
-        slot,
-        algorithm,
-        0x81,
-        ciphertext.as_bytes(),
-        options,
-    )?;
+    let id = key_id_with_policy(profile, slot, algorithm, policy)?;
+    let command = command(profile, slot, id, 0x81, ciphertext.as_bytes(), options)?;
     access::prepare(command, options, move |r| {
         let bytes = reply(r, options.limits.max_total_response_bytes)?;
         if bytes.len() != width {
@@ -408,7 +477,8 @@ pub(crate) fn prepare_derive(
         Algorithm::X25519 | Algorithm::X448 => return Err(Error::new(ErrorKind::InvalidArgument)),
         _ => return Err(Error::new(ErrorKind::UnsupportedAlgorithm)),
     };
-    let command = command(profile, slot, algorithm, 0x85, &peer, options)?;
+    let id = key_id(profile, slot, algorithm)?;
+    let command = command(profile, slot, id, 0x85, &peer, options)?;
     access::prepare(command, options, move |r| {
         let bytes = reply(r, options.limits.max_total_response_bytes)?;
         if bytes.len() != width {
@@ -498,7 +568,7 @@ pub(crate) fn prepare_decapsulate(
     let command = command(
         profile,
         slot,
-        algorithm,
+        key_id(profile, slot, algorithm)?,
         ciphertext_tag,
         ciphertext.as_bytes(),
         options,

@@ -575,6 +575,36 @@ pub unsafe extern "C" fn cnk_profile_piv_capabilities(
     profile: *const CnkProfile,
     out: *mut CnkPivCapabilities,
 ) -> u32 {
+    project_capabilities(profile, out, DeviceProfile::key_algorithm_support)
+}
+
+/// Project capabilities for classic PIV signing and RSA decryption using
+/// CNK_PIV_ALLOW_LEGACY_DEFAULT_IDS. Eligible legacy RSA-3072/4096 and Ed25519
+/// bits can indicate firmware-based support when extension state is unobserved.
+/// Observed configuration takes precedence. Use [`cnk_profile_piv_capabilities`]
+/// for generation and import. No card I/O is performed. NULL pointers and
+/// undersized output descriptors leave output untouched.
+///
+/// # Safety
+/// profile is live/readable and out is writable with initialized struct_size.
+/// The ranges do not alias or undergo concurrent mutation or free.
+#[no_mangle]
+pub unsafe extern "C" fn cnk_profile_piv_sign_decrypt_capabilities(
+    profile: *const CnkProfile,
+    out: *mut CnkPivCapabilities,
+) -> u32 {
+    project_capabilities(
+        profile,
+        out,
+        DeviceProfile::piv_sign_decrypt_algorithm_support,
+    )
+}
+
+unsafe fn project_capabilities(
+    profile: *const CnkProfile,
+    out: *mut CnkPivCapabilities,
+    support: fn(&DeviceProfile, piv::Algorithm) -> canokey::compatibility::CapabilityStatus,
+) -> u32 {
     guard(|| {
         let Some(profile) = profile.as_ref() else {
             return ARG;
@@ -600,7 +630,7 @@ pub unsafe extern "C" fn cnk_profile_piv_capabilities(
             }
         };
         for (code, algorithm) in crate::piv_keys::ALGORITHM_CODES {
-            match gated(profile.0.key_algorithm_support(algorithm).support) {
+            match gated(support(&profile.0, algorithm).support) {
                 Support::Supported => value.algorithms |= 1 << code,
                 Support::Unknown => value.unknown_algorithms |= 1 << code,
                 Support::Unsupported => {}

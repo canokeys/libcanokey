@@ -46,7 +46,7 @@ enum { CNK_MANAGEMENT_TDES=1, CNK_MANAGEMENT_AES192=2 };
 enum { CNK_AUTH_EXTERNAL=1, CNK_AUTH_MUTUAL=2 };
 enum { CNK_MANAGEMENT_TOUCH_NEVER=0, CNK_MANAGEMENT_TOUCH_ALWAYS=1 };
 enum { CNK_PROFILE_UNCHANGED=0, CNK_PROFILE_REPROBE_REQUIRED=1 };
-enum { CNK_ALLOW_EXTENDED=1, CNK_PIV_USE_EXISTING=2 };
+enum { CNK_ALLOW_EXTENDED=1, CNK_PIV_USE_EXISTING=2, CNK_PIV_ALLOW_LEGACY_DEFAULT_IDS=4 };
 /* PIV operation factories with an access descriptor, public object/certificate
  * reads, explicit management authentication, cnk_piv_credential_new and empty-slot factories
  * accept USE_EXISTING: omit SELECT and reuse caller-owned card authorization.
@@ -144,6 +144,9 @@ typedef struct {
 } cnk_piv_capabilities_v1;
 /* Algorithm masks use 1 << CNK_ALGORITHM_*. This reads the supplied profile only. */
 cnk_status_t cnk_profile_piv_capabilities(const cnk_profile_t *,cnk_piv_capabilities_v1 *);
+/* Classic sign/decrypt capability projection. Legacy RSA-3072/4096 and Ed25519
+ * bits may reflect firmware defaults when actual configuration is unavailable. */
+cnk_status_t cnk_profile_piv_sign_decrypt_capabilities(const cnk_profile_t *,cnk_piv_capabilities_v1 *);
 enum { CNK_PIV_CREDENTIAL_VERIFY_PIN=1, CNK_PIV_CREDENTIAL_LOGOUT=2,
        CNK_PIV_CREDENTIAL_CHANGE_PIN=3, CNK_PIV_CREDENTIAL_CHANGE_PUK=4, CNK_PIV_CREDENTIAL_UNBLOCK_PIN=5 };
 cnk_status_t cnk_piv_credential_new(const cnk_profile_t *,uint32_t,const uint8_t *,size_t,const uint8_t *,size_t,const cnk_operation_options_v1 *,cnk_operation_t **,cnk_error_v1 *);
@@ -164,6 +167,9 @@ cnk_status_t cnk_operation_piv_configuration_copy(const cnk_operation_t *,uint8_
 cnk_status_t cnk_piv_container_name_validate(const uint8_t *,size_t,cnk_error_v1 *);
 cnk_status_t cnk_piv_write_object_container_new(const cnk_profile_t *,const uint8_t *,size_t,const uint8_t *,size_t,const cnk_piv_access_v1 *,const cnk_operation_options_v1 *,cnk_operation_t **,cnk_error_v1 *);
 cnk_status_t cnk_piv_read_algorithm_config_new(const cnk_profile_t *,const cnk_piv_access_v1 *,const cnk_operation_options_v1 *,cnk_operation_t **,cnk_error_v1 *);
+/* Classic sign/decrypt accept CNK_PIV_ALLOW_LEGACY_DEFAULT_IDS, including with
+ * CNK_PIV_USE_EXISTING. Establish the slot's key before calling. Observed IDs
+ * take precedence. No other factory accepts the legacy-default option. */
 cnk_status_t cnk_piv_sign_new(const cnk_profile_t *,uint32_t slot,uint32_t algorithm,uint32_t kind,const uint8_t *,size_t,const cnk_piv_access_v1 *,const cnk_operation_options_v1 *,cnk_operation_t **,cnk_error_v1 *);
 /* Explicit signing. For SM2, user_id is the 1..32 byte identity (NULL/0
  * selects the default). ML-DSA context modes use user_id for 0..255 context

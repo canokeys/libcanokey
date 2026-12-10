@@ -91,8 +91,8 @@ pub use batch::{batch, batch_progress, BatchItem, BatchRequest, BatchResults};
 /// Signing, decryption, derivation and signature encodings.
 pub mod private;
 pub use private::{
-    decapsulate, decapsulate_with_algorithm, decrypt, derive, sign, SignInput, Signature,
-    SignatureEncoding,
+    decapsulate, decapsulate_with_algorithm, decrypt, decrypt_with_legacy_defaults, derive, sign,
+    sign_with_legacy_defaults, SignInput, Signature, SignatureEncoding,
 };
 /// Key generation, import material and policies.
 pub mod keys;

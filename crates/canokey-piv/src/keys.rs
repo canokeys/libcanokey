@@ -147,14 +147,33 @@ impl PrivateKeyMaterial {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum KeyIdPolicy {
+    Observed,
+    LegacyDefaults,
+}
+
 pub(crate) fn key_id(
     profile: &DeviceProfile,
     slot: Slot,
     algorithm: Algorithm,
 ) -> Result<u8, Error> {
+    key_id_with_policy(profile, slot, algorithm, KeyIdPolicy::Observed)
+}
+
+pub(crate) fn key_id_with_policy(
+    profile: &DeviceProfile,
+    slot: Slot,
+    algorithm: Algorithm,
+    policy: KeyIdPolicy,
+) -> Result<u8, Error> {
     require(profile)?;
     profile.piv_slot_support(slot.reference()).require()?;
-    profile.key_algorithm_support(algorithm).require()?;
+    match policy {
+        KeyIdPolicy::Observed => profile.key_algorithm_support(algorithm),
+        KeyIdPolicy::LegacyDefaults => profile.piv_sign_decrypt_algorithm_support(algorithm),
+    }
+    .require()?;
     profile
         .algorithm_wire_id(algorithm)
         .ok_or_else(|| Error::new(ErrorKind::CapabilityUnknown))

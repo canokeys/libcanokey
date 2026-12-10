@@ -987,6 +987,18 @@ impl DeviceProfile {
     pub fn piv_requires_short_apdus(&self) -> bool {
         self.is_4_0_series()
     }
+    /// Return whether the recognized 2.0.x and 3.0.x firmware requires a single
+    /// GENERAL AUTHENTICATE command APDU. These versions allow short command
+    /// chaining for PUT DATA only. Response continuations are independent.
+    pub fn piv_general_authenticate_requires_unchained_apdu(&self) -> bool {
+        self.capability(Capability::AdminLegacyPivExtensions)
+            .support
+            == Support::Supported
+            || self
+                .capability(Capability::PivProtectedAlgorithmConfigRead)
+                .support
+                == Support::Supported
+    }
     /// Whether an asymmetric algorithm is evidenced for PIV key operations.
     /// Extended algorithms require observed enabled IDs or a caller-confirmed 2.x
     /// Admin switch with firmware-fixed IDs; guessed fallback IDs
@@ -1052,6 +1064,42 @@ impl DeviceProfile {
                 }
             }
         }
+    }
+
+    /// Resolve algorithm support for classic PIV signing and RSA decryption
+    /// with legacy defaults explicitly allowed. Algorithm-specific operation
+    /// constraints still apply. With an unobserved configuration, the recognized
+    /// 2.0.0/2.0.1 fixed RSA-3072/4096 IDs and 3.0.0–3.0.3 default RSA IDs
+    /// permit one attempt. Ed25519 is included on 3.0.1–3.0.3. A firmware-matrix
+    /// decision permits a command even when the card's extension state is unknown.
+    /// Observed configuration, an explicit legacy switch value and known firmware
+    /// restrictions take precedence. Use [`Self::key_algorithm_support`] for writes.
+    pub fn piv_sign_decrypt_algorithm_support(&self, algorithm: Algorithm) -> CapabilityStatus {
+        let status = self.key_algorithm_support(algorithm);
+        if status.support != Support::Unknown || self.config.is_some() {
+            return status;
+        }
+        let legacy_rsa = self
+            .capability(Capability::AdminLegacyPivExtensions)
+            .support
+            == Support::Supported
+            && matches!(algorithm, Algorithm::Rsa3072 | Algorithm::Rsa4096);
+        let protected_defaults = self
+            .capability(Capability::PivProtectedAlgorithmConfigRead)
+            .support
+            == Support::Supported
+            && self.algorithm_config_read_support().support == Support::Supported
+            && matches!(
+                algorithm,
+                Algorithm::Rsa3072 | Algorithm::Rsa4096 | Algorithm::Ed25519
+            );
+        if legacy_rsa || protected_defaults {
+            return CapabilityStatus {
+                support: Support::Supported,
+                evidence: Evidence::FirmwareMatrix,
+            };
+        }
+        status
     }
     /// Whether the firmware supports the explicit streaming signing protocol.
     /// Accepts ML-DSA, randomized Ed25519/Ed448 and SM2.

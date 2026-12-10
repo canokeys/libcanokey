@@ -66,8 +66,9 @@ Capabilities distinguish Supported, Unsupported and Unknown; evidence distinguis
 Observed, FirmwareMatrix and LatestKnownFallback. Firmware rules live in compat.
 Observed IDs override fallback names; 3.1+ IDs colliding with AES management (0A)
 or randomized Ed25519 (FF) remain raw observations and cannot authorize extension
-operations. Guessed IDs never authorize extended private
-operations or writes. Required failures and malformed responses propagate. Only
+operations. Writes require evidenced mappings. An explicit compatibility option
+for classic signing and RSA decryption is described below. Required failures and
+malformed responses propagate. Only
 recognized optional unsupported statuses downgrade; authentication-required discovery
 remains unknown with a warning. Unknown firmware text stays observable.
 
@@ -119,6 +120,23 @@ This records caller-confirmed enablement and uses firmware-fixed IDs; it never
 fabricates an `AlgorithmConfig` response. Absent enablement remains Unknown and
 explicit false is Unsupported. Lost responses and reconnections require renewed
 evidence. Ed/X private-operation fix gates remain separate from the switch.
+
+`piv_sign_decrypt_algorithm_support` and
+`cnk_profile_piv_sign_decrypt_capabilities` include firmware-based support when
+the extension state is unobserved. This applies to RSA-3072/4096 on 2.0.0/2.0.1
+and 3.0.0–3.0.3, and Ed25519 on 3.0.1–3.0.3. These decisions use
+`FirmwareMatrix` evidence. An observed configuration or explicit legacy switch
+value takes precedence. The existing strict capability queries continue to gate
+generation and import.
+
+Callers that have identified the target key may opt in with
+`sign_with_legacy_defaults`, `decrypt_with_legacy_defaults`, or
+`CNK_PIV_ALLOW_LEGACY_DEFAULT_IDS` on the C classic sign/decrypt factories. The
+card can reject an attempt if its actual configuration differs. The operation
+retains the original status word and sends no second key command. Use caller
+transport options that allow an extended APDU and fit the whole command for
+large inputs. On 2.0.x and 3.0.x, GENERAL AUTHENTICATE requires a single command
+APDU. ISO GET RESPONSE continuation remains available.
 
 ## Authentication and PIV values
 
