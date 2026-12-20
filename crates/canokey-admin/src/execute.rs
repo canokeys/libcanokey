@@ -50,8 +50,8 @@ fn sm2_valid(s: Sm2Configuration) -> Result<(), Error> {
 ///
 /// Request availability and response layouts depend on the firmware profile.
 /// Old configuration and flash reads require PIN, as do NFC reads on 3.0.0.
-/// PASS configuration and slot reads require PIN on all supported versions
-/// ([`Capability::AdminPassConfig`]). Legacy SM2 identifier bytes stay uninterpreted.
+/// PASS and keymap reads require Admin authorization. Unsupported hardware
+/// requests fail before SELECT. Legacy SM2 identifier bytes stay uninterpreted.
 /// The operation selects Admin once. `Some(pin)` sends VERIFY before the request. Protected
 /// requests require it. PinStatus and FactoryReset reject a PIN to prevent hidden
 /// credential attempts. Patches are sequential, not atomic; confirmed writes remain
@@ -107,9 +107,8 @@ pub fn operation_with_access(
     access: Access,
     options: OperationOptions,
 ) -> Result<Operation<Outcome>, Error> {
-    profile.capability(Capability::Admin).require()?;
     match &request {
-        Request::CoreCommit | Request::AppletUsage | Request::ConfigureSm2(_) => profile
+        Request::CoreCommit | Request::AppletUsage => profile
             .capability(Capability::AdminExtendedConfiguration)
             .require()?,
         Request::SetKeyboardInterface(_) => {
@@ -125,9 +124,29 @@ pub fn operation_with_access(
             .capability(Capability::AdminLegacyOpenPgpTouch)
             .require()?,
         Request::WriteLegacySm2(_) => profile.capability(Capability::AdminLegacySm2).require()?,
-        Request::ResetApplet(Applet::Ctap | Applet::Pass) => profile
-            .capability(Capability::AdminCtapPassReset)
+        Request::ResetApplet(applet) => profile
+            .capability(match applet {
+                Applet::Ctap => Capability::AdminCtapReset,
+                Applet::Pass => Capability::AdminPassReset,
+                Applet::OpenPgp => Capability::AdminOpenPgpReset,
+                Applet::Oath => Capability::AdminOathReset,
+                Applet::Piv => Capability::AdminPivReset,
+                Applet::Ndef => Capability::AdminNdefReset,
+            })
             .require()?,
+        Request::FactoryReset => profile
+            .capability(Capability::AdminFactoryReset)
+            .require()?,
+        Request::KeyboardLayout
+        | Request::KeyboardKeymap
+        | Request::SetKeyboardKeymap { .. }
+        | Request::ClearKeyboardKeymap => profile.capability(Capability::AdminKeymap).require()?,
+        Request::ConfigureSm2(_) => {
+            profile.capability(Capability::AdminSm2).require()?;
+            profile
+                .capability(Capability::AdminExtendedConfiguration)
+                .require()?;
+        }
         Request::PassConfiguration
         | Request::SetPassConfiguration(_)
         | Request::PassSlots
@@ -139,28 +158,42 @@ pub fn operation_with_access(
         }
         Request::Sm2Configuration => profile.capability(Capability::AdminSm2).require()?,
         Request::Configure(p) => {
-            if p.ndef_enabled.is_some() || p.webusb_landing.is_some() {
-                profile.capability(Capability::AdminNdefWebUsb).require()?;
+            if p.feature_mask & !0x3f != 0 || p.feature_values & !p.feature_mask != 0 {
+                return Err(argument());
             }
-            if p.feature_mask != 0 {
-                profile
-                    .capability(Capability::AdminExtendedConfiguration)
-                    .require()?;
+            for (value, capability) in [
+                (p.led_on, Capability::AdminLed),
+                (p.ndef_read_only, Capability::AdminNdefReadOnly),
+                (p.ndef_enabled, Capability::AdminNdef),
+                (p.webusb_landing, Capability::AdminWebUsb),
+            ] {
+                if value.is_some() {
+                    profile.capability(capability).require()?;
+                }
+            }
+            if p.feature_mask != 0 && p.feature_mask & !profile.admin_feature_mask()? != 0 {
+                return Err(Error::new(ErrorKind::UnsupportedFeature));
             }
         }
         _ => {}
     }
+    profile.capability(Capability::Admin).require()?;
     // PASS configuration reads (INS 43) are unconditionally protected: the
     // firmware `pin.is_validated` gate has covered INS 43/44 since their
     // introduction in 3.0.0 (2.0.1 admin.c predates the commands entirely, so
     // the AdminPassConfig gate above rejects them there), so a bare read would
     // fail on-card with 6982.
-    let protected_read = matches!(request, Request::PassSlots | Request::PassConfiguration)
-        || matches!(request, Request::Configuration | Request::FlashUsage)
-            && profile
-                .capability(Capability::AdminPublicConfiguration)
-                .support
-                == Support::Unsupported
+    let protected_read = matches!(
+        request,
+        Request::PassSlots
+            | Request::PassConfiguration
+            | Request::KeyboardLayout
+            | Request::KeyboardKeymap
+    ) || matches!(request, Request::Configuration | Request::FlashUsage)
+        && profile
+            .capability(Capability::AdminPublicConfiguration)
+            .support
+            == Support::Unsupported
         || matches!(request, Request::NfcStatus)
             && profile.capability(Capability::AdminPublicNfcStatus).support == Support::Unsupported;
     let protected = protected_read
@@ -193,11 +226,6 @@ pub fn operation_with_access(
         && matches!(request, Request::PinStatus | Request::FactoryReset)
     {
         return Err(argument());
-    }
-    if let Request::Configure(p) = &request {
-        if p.feature_mask & !0x3f != 0 || p.feature_values & !p.feature_mask != 0 {
-            return Err(argument());
-        }
     }
     if let Request::ConfigureSm2(p) = &request {
         sm2_valid(Sm2Configuration {

@@ -183,19 +183,18 @@ pub fn set_min_pin_length(
     select_then(&message, options, |response| typed(response, empty_payload))
 }
 
-/// Require a 30-second long touch for authenticatorReset:
-/// authenticatorConfig subcommand 0x04 (CanoKey firmware 3.x).
+/// Enable the long-touch policy for authenticatorReset with
+/// authenticatorConfig subcommand 0x04.
 ///
 /// Wire format: `0x0D` followed by `{1: 0x04, 3: pinUvAuthProtocol,
 /// 4: pinUvAuthParam}` (no subCommandParams; the MAC input is
 /// `0xFF * 32 || 0x0D || 0x04`). The token must carry
 /// [`crate::pin::Permissions::AUTHENTICATOR_CONFIG`].
 ///
-/// **This is a persistent configuration change.** Once enabled, a reset
-/// requires holding the touch for up to 30 seconds instead of a short touch;
-/// the wait loop is not skipped over NFC, so an NFC reset then always times
-/// out with 0x2F USER_ACTION_TIMEOUT. There is no config subcommand to
-/// disable this again; only a full authenticatorReset clears it.
+/// **This is a persistent configuration change.** Timing and contactless
+/// behavior depend on firmware. There is no config command to undo it.
+/// Prefer [`enable_long_touch_for_reset_with_profile`] to check for a sensor
+/// before authenticating. This controls CTAP reset only.
 ///
 /// # Errors
 /// See [`toggle_always_uv`].
@@ -211,4 +210,26 @@ pub fn enable_long_touch_for_reset(
         token,
     )?;
     select_then(&message, options, |response| typed(response, empty_payload))
+        .map(Operation::requiring_physical_touch)
+}
+
+/// Enable the persistent reset touch policy only on hardware with a sensor.
+/// Checks the device before computing token authentication or issuing SELECT.
+/// See [`enable_long_touch_for_reset`] for wire format and persistence.
+///
+/// # Errors
+/// Returns a capability error if physical touch or WebAuthn is unavailable,
+/// plus the construction errors of [`enable_long_touch_for_reset`].
+pub fn enable_long_touch_for_reset_with_profile(
+    profile: &canokey_compat::DeviceProfile,
+    token: &PinToken,
+    protocol: PinUvAuthProtocol,
+    options: OperationOptions,
+) -> Result<Operation<()>, Error> {
+    profile
+        .capability(canokey_compat::Capability::TouchPolicy)
+        .require()?;
+    crate::for_profile(profile, || {
+        enable_long_touch_for_reset(token, protocol, options)
+    })
 }

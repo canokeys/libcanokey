@@ -213,7 +213,9 @@ pub struct ConfigurationPatch {
     pub ndef_enabled: Option<bool>,
     /// Replace the WebUSB landing-page flag when present.
     pub webusb_landing: Option<bool>,
-    /// Bits to modify, limited to 0x3f. A zero mask leaves all features unchanged.
+    /// Bits to modify, limited by [`DeviceProfile::admin_feature_mask`].
+    /// A zero mask leaves all features unchanged. Unsupported bits reject
+    /// the entire request before authentication, even for a no-op.
     pub feature_mask: u8,
     /// Values of selected bits; bits outside feature_mask must be zero.
     pub feature_values: u8,
@@ -468,9 +470,9 @@ pub enum Request {
     FlashUsage,
     /// Read eight logical applet usage records.
     AppletUsage,
-    /// Read the configured keyboard layout identifier.
+    /// Read the configured keyboard layout identifier with Admin authorization.
     KeyboardLayout,
-    /// Read the 256-byte keyboard HID map.
+    /// Read the 256-byte keyboard HID map with Admin authorization.
     KeyboardKeymap,
     /// Replace the keyboard HID map for a layout.
     SetKeyboardKeymap {
@@ -522,7 +524,7 @@ pub enum Request {
     SetLegacyOpenPgpTouch(LegacyOpenPgpTouch),
     /// Write all nine explicit native-layout SM2 bytes on 3.0.x only.
     WriteLegacySm2(LegacySm2Configuration),
-    /// Read vendor NFC availability; vendor support is determined by the response.
+    /// Read the global NFC switch on a device with switch control.
     NfcStatus,
     /// Change vendor NFC availability; the connection may disappear after sending.
     SetNfc(bool),
@@ -533,7 +535,8 @@ pub enum Request {
     /// Explicitly destroy one applet's contents using Admin authorization.
     ResetApplet(Applet),
     /// Explicit whole-device reset. Requires an already blocked Admin PIN and
-    /// card-enforced physical presence; never submits PIN guesses or retries.
+    /// card-enforced presence. Canary requires USB and Air requires NFC.
+    /// Never submits a PIN or consumes retries to reach the blocked state.
     FactoryReset,
 }
 /// Empty-VERIFY observations; total retry capacity is not reported by this command.

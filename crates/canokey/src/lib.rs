@@ -24,16 +24,16 @@
 //! SW1/SW2 in the response. Do not let the transport also process continuation.
 //!
 //! ```
-//! use canokey::{probe_device, ProbeMode, ProbeOptions, Step};
+//! use canokey::{probe_device, ConnectionMedium, DeviceKind, ProbeMode, ProbeOptions, Step};
 //! let transcript: &[(&[u8], &[u8])] = &[
 //!     (&[0, 0xa4, 4, 0, 5, 0xf0, 0, 0, 0, 0, 0], &[0x90, 0]),
 //!     (&[0, 0x31, 0, 0, 0], b"3.1.0\x90\x00"),
-//!     (&[0, 0x31, 1, 0, 0], b"CanoKey\x90\x00"),
+//!     (&[0, 0x31, 1, 0, 0], b"CanoKey Canary\x90\x00"),
 //!     (&[0, 0x32, 0, 0, 0], &[1, 2, 3, 4, 0x90, 0]),
 //! ];
 //! let mut op = probe_device(ProbeOptions {
 //!     mode: ProbeMode::Minimal, ..Default::default()
-//! })?;
+//! })?.with_medium(ConnectionMedium::Nfc)?;
 //! let mut step = op.start()?;
 //! for &(command, response) in transcript {
 //!     assert_eq!(step, Step::Exchange);
@@ -44,6 +44,8 @@
 //! let profile = op.take_result()?;
 //! drop(op); // The profile is independent.
 //! assert_eq!(profile.info().firmware_text(), b"3.1.0");
+//! assert_eq!(profile.kind(), DeviceKind::Canary);
+//! assert_eq!(profile.admin_feature_mask()?, 0x3f);
 //! # Ok::<(), canokey::Error>(())
 //! ```
 //!
@@ -57,7 +59,10 @@
 #![forbid(unsafe_code)]
 pub use canokey_admin as admin;
 pub use canokey_compat as compatibility;
-pub use canokey_compat::DeviceProfile;
+pub use canokey_compat::{
+    AppletFeature, Capability, CapabilityStatus, ConnectionMedium, DeviceCapabilities, DeviceKind,
+    DeviceProfile, Evidence, Support,
+};
 pub use canokey_ctap as ctap;
 pub use canokey_ndef as ndef;
 pub use canokey_oath as oath;

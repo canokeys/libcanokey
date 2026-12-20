@@ -8,9 +8,10 @@ and raw CTAP1/U2F commands for older firmware. Use CTAP2 on 4.0.x, where
 U2F commands return `6D00`. Read `getInfo` before selecting ES384, Ed448,
 or ML-DSA-44/65/87.
 
-Standalone operations try the private USB management AID required by firmware
-3.1.2 on CCID/WebUSB, falling back to standard FIDO selection only on `6A82`
-for older firmware and NFC. No CTAP command is replayed.
+Use `for_profile(&profile, || get_info(Default::default()))` to check WebAuthn
+availability and select by link. Explicit NFC uses the standard FIDO AID.
+USB and unspecified links try the USB management AID first, with one legacy
+fallback on SELECT `6A82`. No CTAP command is replayed.
 
 The default `clientpin` feature adds ClientPIN protocols 1/2, credential
 management, authenticatorConfig and fragmented largeBlobs. WebAuthn ceremonies

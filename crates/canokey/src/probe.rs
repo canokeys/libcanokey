@@ -32,6 +32,7 @@ pub struct ProbeOptions {
     pub operation: OperationOptions,
 }
 struct Probe {
+    medium: ConnectionMedium,
     stage: usize,
     mode: ProbeMode,
     observed_serial: Option<[u8; 4]>,
@@ -45,6 +46,9 @@ struct Probe {
 /// It does not try credentials, write configuration, or establish a login.
 /// Supplying [`ProbeOptions::observed_serial`] skips the serial read; use it when
 /// a bootstrap conversation already observed the four serial bytes.
+/// Use [`Operation::with_medium`] before start to record the card link. The
+/// default is unknown. A link excluded by the observed model returns
+/// UnsupportedFeature before any PIV selection.
 ///
 /// # Errors
 /// Construction rejects invalid operation options. During execution, required
@@ -56,6 +60,7 @@ struct Probe {
 pub fn probe_device(options: ProbeOptions) -> Result<Operation<DeviceProfile>, Error> {
     Operation::from_machine(
         Probe {
+            medium: ConnectionMedium::Unknown,
             stage: 0,
             mode: options.mode,
             observed_serial: options.observed_serial,
@@ -80,12 +85,17 @@ impl Probe {
         Ok(false)
     }
     fn finish(&self) -> Result<Action<DeviceProfile>, Error> {
-        Ok(Action::Done(DeviceProfile::from_observations(
-            self.observations.clone(),
-        )?))
+        Ok(Action::Done(
+            DeviceProfile::from_observations(self.observations.clone())?
+                .with_medium(self.medium)?,
+        ))
     }
 }
 impl Machine<DeviceProfile> for Probe {
+    fn set_medium(&mut self, medium: ConnectionMedium) -> Result<(), Error> {
+        self.medium = medium;
+        Ok(())
+    }
     fn next(&mut self, response: Option<ResponseData>) -> Result<Action<DeviceProfile>, Error> {
         if let Some(response) = response {
             match self.stage {
@@ -145,7 +155,11 @@ impl Machine<DeviceProfile> for Probe {
             2 => admin::command::model(),
             3 => admin::command::serial(),
             4 if self.mode == ProbeMode::Minimal => return self.finish(),
-            4 => piv::command::select(),
+            4 => {
+                DeviceProfile::from_observations(self.observations.clone())?
+                    .with_medium(self.medium)?;
+                piv::command::select()
+            }
             5 => piv::command::version(),
             6 => {
                 let profile = DeviceProfile::from_observations(self.observations.clone())?;

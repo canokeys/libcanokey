@@ -37,9 +37,8 @@
 //!
 //! U2F is the legacy protocol: no resident keys, no PIN, no CTAP2 CBOR.
 
-use crate::command;
-use canokey_protocol::operation::engine::{Action, Machine};
-use canokey_protocol::operation::{validate_command, LogicalCommand, ResponseData};
+use crate::single as operation;
+use canokey_protocol::operation::LogicalCommand;
 use canokey_protocol::{
     ApduHeader, Error, ErrorKind, ExpectedLength, Operation, OperationOptions, Phase,
 };
@@ -93,51 +92,6 @@ fn u2f_command(ins: u8, p1: u8, data: Vec<u8>) -> LogicalCommand {
         ApduHeader::new(0x00, ins, p1, 0x00),
         data,
         ExpectedLength::Absent,
-    )
-}
-
-type Parser<T> = Box<dyn FnOnce(ResponseData) -> Result<T, Error> + Send>;
-
-/// SELECT FIDO2 (phase Select), then one CLA-00 command (phase Command).
-struct SelectThen<T> {
-    command: Option<LogicalCommand>,
-    parse: Option<Parser<T>>,
-}
-impl<T> Machine<T> for SelectThen<T> {
-    fn next(&mut self, response: Option<ResponseData>) -> Result<Action<T>, Error> {
-        match response {
-            None => Ok(Action::Command(command::select())),
-            Some(response) => match self.command.take() {
-                Some(command) => {
-                    response.ensure_success(Phase::Select)?;
-                    Ok(Action::Command(command))
-                }
-                None => {
-                    let parse = self
-                        .parse
-                        .take()
-                        .ok_or_else(|| Error::new(ErrorKind::OperationStateError))?;
-                    Ok(Action::Done(parse(response)?))
-                }
-            },
-        }
-    }
-}
-
-fn operation<T: 'static>(
-    command: LogicalCommand,
-    options: OperationOptions,
-    parse: impl FnOnce(ResponseData) -> Result<T, Error> + Send + 'static,
-) -> Result<Operation<T>, Error> {
-    let options = options.validate()?;
-    validate_command(&command::select(), options)?;
-    validate_command(&command, options)?;
-    crate::selected_operation(
-        SelectThen {
-            command: Some(command),
-            parse: Some(Box::new(parse)),
-        },
-        options,
     )
 }
 

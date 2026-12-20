@@ -26,6 +26,8 @@
 //! mutation. No function performs I/O. A non-null versioned struct must contain
 //! at least its declared supported prefix.
 #![deny(missing_docs)]
+mod device;
+pub use device::*;
 mod piv_protection;
 pub use piv_protection::*;
 mod piv_credentials;
@@ -1173,26 +1175,10 @@ pub unsafe extern "C" fn cnk_profile_with_legacy_piv_extensions(
     out: *mut *mut CnkProfile,
     error: *mut CnkError,
 ) -> u32 {
-    guard(|| {
-        if out.is_null() {
-            return ARG;
-        }
-        ptr::write(out, ptr::null_mut());
-        if let Err(code) = clear_error(error) {
-            return code;
-        }
+    device::copy_profile(profile, out, error, |p| {
         if enabled > 1 {
-            return ARG;
+            return Err(Error::new(ErrorKind::InvalidArgument));
         }
-        let Some(profile) = profile.as_ref() else {
-            return ARG;
-        };
-        match profile.0.with_legacy_piv_extensions(enabled != 0) {
-            Ok(p) => {
-                ptr::write(out, Box::into_raw(Box::new(CnkProfile(p))));
-                OK
-            }
-            Err(e) => failure(e, error),
-        }
+        p.with_legacy_piv_extensions(enabled != 0)
     })
 }

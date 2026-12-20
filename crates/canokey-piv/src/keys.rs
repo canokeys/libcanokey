@@ -183,6 +183,9 @@ fn policies(
     policies: (PinPolicy, TouchPolicy),
     writer: &mut TlvWriter,
 ) -> Result<(), Error> {
+    if matches!(policies.1, TouchPolicy::Always | TouchPolicy::Cached) {
+        profile.capability(Capability::TouchPolicy).require()?;
+    }
     if policies.0 != PinPolicy::Default || policies.1 != TouchPolicy::Default {
         profile.capability(Capability::Metadata).require()?;
     }

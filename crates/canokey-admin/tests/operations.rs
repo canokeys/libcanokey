@@ -527,3 +527,44 @@ fn compatible_patch_pin_status_transcript() {
         ));
     }
 }
+
+#[test]
+fn keyboard_map_requires_authorization_and_uses_p2_and_short_chaining() {
+    assert_eq!(
+        operation(
+            &profile(),
+            Request::KeyboardLayout,
+            None,
+            Default::default()
+        )
+        .unwrap_err()
+        .kind,
+        ErrorKind::SecurityStatusNotSatisfied
+    );
+    let mut read = begin(Request::KeyboardKeymap, true);
+    assert_eq!(read.command().unwrap().as_bytes(), &[0, 0x46, 0, 1, 0]);
+    let mut bytes = [0; 258];
+    bytes[255] = 0x55;
+    bytes[256] = 0x90;
+    read.advance(&bytes).unwrap();
+    let Value::KeyboardKeymap(keymap) = read.take_result().unwrap().value else {
+        panic!()
+    };
+    let mut write = begin(
+        Request::SetKeyboardKeymap {
+            layout_id: 2,
+            keymap,
+        },
+        true,
+    );
+    let first = write.command().unwrap().as_bytes();
+    assert_eq!(&first[..5], &[0x10, 0x45, 0, 2, 255]);
+    assert_eq!(first.len(), 260);
+    write.advance(&[0x90, 0]).unwrap();
+    assert_eq!(
+        write.command().unwrap().as_bytes(),
+        &[0, 0x45, 0, 2, 1, 0x55]
+    );
+    assert_eq!(write.advance(&[0x90, 0]).unwrap(), Step::Done);
+    assert_eq!(write.take_result().unwrap().confirmed_writes, 1);
+}

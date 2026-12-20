@@ -9,9 +9,9 @@ replace the single NDEF message stored in its Type 4 Tag style data file
 bytes. It performs no I/O itself: the caller owns the transport and drives
 each returned operation, and getters never send commands. Message writes are
 crash-consistent — a zero length is written before the message chunks, so a
-mid-write power loss leaves an empty message instead of a corrupt one. No
-NDEF behaviour varies across firmware versions, so the factories are
-profile-free.
+mid-write power loss leaves an empty message instead of a corrupt one. Use
+the `*_with_profile` factories to check NDEF availability before SELECT.
+The original profile-free operations remain available.
 
 ## When to use this crate
 

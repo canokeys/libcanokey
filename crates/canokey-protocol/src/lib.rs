@@ -31,7 +31,8 @@ pub mod tlv;
 pub use apdu::{ApduEncoding, ApduHeader, CommandApdu, ExpectedLength, ResponseApdu, StatusWord};
 pub use error::{Error, ErrorKind, Phase, SecretReference};
 pub use operation::{
-    ExchangeOptions, Operation, OperationLimits, OperationOptions, OperationState, Step,
+    ConnectionMedium, ExchangeOptions, Operation, OperationLimits, OperationOptions,
+    OperationState, Step,
 };
 use std::fmt;
 use zeroize::Zeroizing;

@@ -2,8 +2,10 @@
 
 CanoKey firmware compatibility rules and immutable capability profiles.
 
-Build a `DeviceProfile` from the device's firmware text, PIV version and
-algorithm configuration. Use it to resolve PIV algorithm IDs and query
+Build a `DeviceProfile` from Admin firmware and model text, PIV version and
+algorithm configuration. Query `kind()` and `capabilities()` for hardware,
+`medium()` for the caller-reported link, and `applet_enabled()` for switch
+observations. Use it to resolve PIV algorithm IDs and query
 capabilities on supported historical firmware and the 3.1.x and 4.0.x series.
 Each `CapabilityStatus` reports `Supported`, `Unsupported` or `Unknown` along
 with the evidence behind the decision.

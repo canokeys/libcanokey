@@ -85,15 +85,15 @@
 //! [`ctap2::reset`] and [`ctap2::selection`]. Each operation sends the
 //! explicit SELECT followed by one wrapped CTAP message, classifies a
 //! non-success CTAP status byte into a typed error in the Command phase, and
-//! parses the response CBOR strictly. All factories are profile-free:
-//! capability policy stays with the caller.
+//! parses the response CBOR strictly. Use [`for_profile`] for connection-aware
+//! selection and WebAuthn availability checks.
 //!
 //! # Wire format
 //!
-//! SELECT is always explicit: `00 A4 04 00 08 <FIDO2 AID>`, where the AID is
-//! [`FIDO2_USB_AID`] (`F0 43 41 4E 4F 46 49 44`). Only a `6A82` response
-//! triggers one fallback to [`FIDO2_AID`] (`A0 00 00 06 47 2F 00 01`) for
-//! NFC and legacy firmware. No CTAP command is replayed. A CTAP message is wrapped as
+//! Standalone operations send `00 A4 04 00 08 <FIDO2 AID>`. USB and unknown
+//! links start with [`FIDO2_USB_AID`] and fall back once to [`FIDO2_AID`] only
+//! on SELECT `6A82`. Use [`Operation::with_medium`] with [`ConnectionMedium::Nfc`]
+//! to select [`FIDO2_AID`] directly. No CTAP command is replayed. Messages use
 //! `80 10 00 00 <Lc> <message>` with no Le byte. Messages up to 255 bytes use
 //! short Lc; longer messages use the extended three-byte Lc (`00 hi lo`) when
 //! the caller's exchange options permit extended encoding, otherwise command
@@ -134,7 +134,7 @@
 //! # Errors
 //!
 //! Invalid arguments (including empty messages), option budgets and input
-//! limits fail before any I/O. During execution a 6A82 to both SELECTs maps to
+//! limits fail before any I/O. A final SELECT status 6A82 maps to
 //! [`ErrorKind::UnsupportedDevice`],
 //! 6985 to ConditionsNotSatisfied, and 6D00 to UnsupportedFeature; other
 //! status words are retained raw as UnexpectedStatusWord. Malformed responses
@@ -144,10 +144,11 @@
 
 use canokey_protocol::operation::engine::{Action, Machine};
 use canokey_protocol::operation::{Continuation, LogicalCommand, ResponseData};
+pub use canokey_protocol::ConnectionMedium;
 use canokey_protocol::{
     ApduHeader, Error, ErrorKind, ExpectedLength, Operation, OperationOptions, Phase, SecretBytes,
 };
-use std::collections::VecDeque;
+
 use std::fmt;
 
 pub mod authdata;
@@ -187,9 +188,8 @@ pub const FIDO2_AID: [u8; 8] = [0xa0, 0x00, 0x00, 0x06, 0x47, 0x2f, 0x00, 0x01];
 
 /// CanoKey USB management AID (firmware 3.1.2 and later): `F0 43 41 4E 4F 46 49 44`.
 ///
-/// CCID and WebUSB require this AID. Standalone operations try it first,
-/// falling back to [`FIDO2_AID`] only on SELECT status `6A82`, for older
-/// firmware and NFC. This constant does not imply a transport or firmware probe.
+/// USB and unspecified links try this first, falling back to [`FIDO2_AID`]
+/// only on SELECT status `6A82`. Explicit NFC uses [`FIDO2_AID`] directly.
 pub const FIDO2_USB_AID: [u8; 8] = [0xf0, 0x43, 0x41, 0x4e, 0x4f, 0x46, 0x49, 0x44];
 
 /// Owned CTAP response: the status byte and the payload that follows it.
@@ -268,21 +268,82 @@ pub mod command {
     }
 }
 
-// Intercept only the first SELECT response. The inner machine sees the
-// negotiated selection result before it can send any CTAP/U2F command.
-struct SelectionFallback<M> {
-    inner: M,
-    pending: bool,
+/// Build a standalone CTAP or U2F operation after checking WebAuthn access.
+/// The new operation uses the profile's link and retains no profile reference.
+/// The factory must return a fresh unstarted operation with its own SELECT.
+///
+/// ```
+/// # use canokey_compat::{DeviceObservations, DeviceProfile};
+/// # use canokey_ctap::{ConnectionMedium, for_profile, get_info};
+/// let profile = DeviceProfile::from_observations(DeviceObservations::new(b"4.0.0".to_vec()))?
+///     .with_medium(ConnectionMedium::Nfc)?;
+/// let mut op = for_profile(&profile, || get_info(Default::default()))?;
+/// op.start()?;
+/// assert_eq!(&op.command()?.as_bytes()[5..], &canokey_ctap::FIDO2_AID);
+/// # Ok::<(), canokey_protocol::Error>(())
+/// ```
+///
+/// # Errors
+/// Returns a capability error before calling the factory when WebAuthn is
+/// unavailable. Explicit physical touch requirements are checked before
+/// start. Use the profile-aware long-touch factory to check before token
+/// processing as well. Propagates factory and [`Operation::with_medium`] errors.
+pub fn for_profile<T>(
+    profile: &canokey_compat::DeviceProfile,
+    build: impl FnOnce() -> Result<Operation<T>, Error>,
+) -> Result<Operation<T>, Error> {
+    profile
+        .capability(canokey_compat::Capability::WebAuthn)
+        .require()?;
+    let operation = build()?;
+    if operation.requires_physical_touch() {
+        profile
+            .capability(canokey_compat::Capability::TouchPolicy)
+            .require()?;
+    }
+    operation.with_medium(profile.medium())
 }
-impl<T, M: Machine<T>> Machine<T> for SelectionFallback<M> {
+
+// Only this wrapper selects. Inner machines start exactly once after success.
+enum SelectionStage {
+    Start(ConnectionMedium),
+    Usb,
+    Standard,
+    Selected,
+}
+struct Selection<M> {
+    stage: SelectionStage,
+    inner: M,
+}
+impl<T, M: Machine<T>> Machine<T> for Selection<M> {
+    fn set_medium(&mut self, medium: ConnectionMedium) -> Result<(), Error> {
+        self.stage = SelectionStage::Start(medium);
+        Ok(())
+    }
     fn next(&mut self, response: Option<ResponseData>) -> Result<Action<T>, Error> {
-        if self.pending && response.is_some() {
-            self.pending = false;
-            if response.as_ref().is_some_and(|r| r.status.raw() == 0x6a82) {
-                return Ok(Action::Command(command::select_standard()));
+        use SelectionStage::*;
+        match self.stage {
+            Start(ConnectionMedium::Nfc) => {
+                self.stage = Standard;
+                Ok(Action::Command(command::select_standard()))
             }
+            Start(_) => {
+                self.stage = Usb;
+                Ok(Action::Command(command::select()))
+            }
+            Usb if response.as_ref().is_some_and(|r| r.status.raw() == 0x6a82) => {
+                self.stage = Standard;
+                Ok(Action::Command(command::select_standard()))
+            }
+            Usb | Standard => {
+                response
+                    .ok_or_else(|| Error::new(ErrorKind::ProtocolViolation))?
+                    .ensure_success(Phase::Select)?;
+                self.stage = Selected;
+                self.inner.next(None)
+            }
+            Selected => self.inner.next(response),
         }
-        self.inner.next(response)
     }
     fn progress(&self) -> Option<&T> {
         self.inner.progress()
@@ -296,67 +357,52 @@ fn selected_operation<T>(
     machine: impl Machine<T> + 'static,
     options: OperationOptions,
 ) -> Result<Operation<T>, Error> {
+    // Both AIDs have the same length and framing.
+    canokey_protocol::operation::validate_command(&command::select(), options)?;
     Operation::from_machine(
-        SelectionFallback {
+        Selection {
+            stage: SelectionStage::Start(ConnectionMedium::Unknown),
             inner: machine,
-            pending: true,
         },
         options,
     )
 }
 
-struct Request {
-    command: LogicalCommand,
-    phase: Phase,
+struct Selected;
+impl Machine<()> for Selected {
+    fn next(&mut self, _: Option<ResponseData>) -> Result<Action<()>, Error> {
+        Ok(Action::Done(()))
+    }
 }
+
 type Parser<T> = Box<dyn FnOnce(ResponseData) -> Result<T, Error> + Send>;
-struct Sequence<T> {
-    pending: VecDeque<Request>,
-    current: Option<Phase>,
+struct Single<T> {
+    command: Option<LogicalCommand>,
     parse: Option<Parser<T>>,
 }
-impl<T> Machine<T> for Sequence<T> {
+impl<T> Machine<T> for Single<T> {
     fn next(&mut self, response: Option<ResponseData>) -> Result<Action<T>, Error> {
-        if let Some(response) = response {
-            if self.pending.is_empty() {
-                let parse = self
-                    .parse
-                    .take()
-                    .ok_or_else(|| Error::new(ErrorKind::OperationStateError))?;
-                return Ok(Action::Done(parse(response)?));
-            }
-            let phase = self
-                .current
-                .ok_or_else(|| Error::new(ErrorKind::ProtocolViolation))?;
-            if !response.status.is_success() {
-                return Err(Error::status(response.status, phase, None));
+        let invalid = || Error::new(ErrorKind::OperationStateError);
+        match response {
+            None => Ok(Action::Command(self.command.take().ok_or_else(invalid)?)),
+            Some(response) => {
+                let parse = self.parse.take().ok_or_else(invalid)?;
+                Ok(Action::Done(parse(response)?))
             }
         }
-        let request = self
-            .pending
-            .pop_front()
-            .ok_or_else(|| Error::new(ErrorKind::ProtocolViolation))?;
-        self.current = Some(request.phase);
-        Ok(Action::Command(request.command))
     }
 }
 
 fn single<T: 'static>(
     command: LogicalCommand,
-    phase: Phase,
     options: OperationOptions,
     parse: impl FnOnce(ResponseData) -> Result<T, Error> + Send + 'static,
 ) -> Result<Operation<T>, Error> {
-    let options = options.validate()?;
     canokey_protocol::operation::validate_command(&command, options)?;
-    Operation::from_machine(
-        SelectionFallback {
-            inner: Sequence {
-                pending: vec![Request { command, phase }].into(),
-                current: None,
-                parse: Some(Box::new(parse)),
-            },
-            pending: phase == Phase::Select,
+    selected_operation(
+        Single {
+            command: Some(command),
+            parse: Some(Box::new(parse)),
         },
         options,
     )
@@ -418,19 +464,17 @@ pub(crate) fn empty_payload(bytes: &[u8]) -> Result<(), Error> {
 
 /// Select the FIDO2 applet, returning no result beyond successful selection.
 ///
-/// This profile-free form tries [`FIDO2_USB_AID`], then [`FIDO2_AID`] only
+/// NFC selects [`FIDO2_AID`] directly. Other links try [`FIDO2_USB_AID`], then [`FIDO2_AID`] only
 /// on `6A82`. Both SELECTs use `00 A4 04 00 08 <AID>` without Le; the caller
 /// owns the selected context. Successful selection does not authenticate
 /// anything and may invalidate other applet state on the card.
 ///
 /// # Errors
-/// Invalid options fail before I/O. A 6A82 response to both selections maps to
+/// Invalid options fail before I/O. A final SELECT status 6A82 maps to
 /// [`ErrorKind::UnsupportedDevice`]; other status, transport and budget
 /// failures are terminal and retained in the operation.
 pub fn select_application(options: OperationOptions) -> Result<Operation<()>, Error> {
-    single(command::select(), Phase::Select, options, |response| {
-        response.ensure_success(Phase::Select)
-    })
+    selected_operation(Selected, options)
 }
 
 /// Send one CTAP message to an already selected FIDO2 applet.
@@ -454,11 +498,14 @@ pub fn transceive_selected(
     options: OperationOptions,
 ) -> Result<Operation<CtapResponse>, Error> {
     checked_message(message, options)?;
-    single(
-        command::msg(message),
-        Phase::Command,
+    let command = command::msg(message);
+    canokey_protocol::operation::validate_command(&command, options)?;
+    Operation::from_machine(
+        Single {
+            command: Some(command),
+            parse: Some(Box::new(parse_response)),
+        },
         options,
-        parse_response,
     )
 }
 
@@ -471,32 +518,14 @@ pub(crate) fn select_then<T: 'static>(
 ) -> Result<Operation<T>, Error> {
     let options = options.validate()?;
     checked_message(message, options)?;
-    let requests = vec![
-        Request {
-            command: command::select(),
-            phase: Phase::Select,
-        },
-        Request {
-            command: command::msg(message),
-            phase: Phase::Command,
-        },
-    ];
-    for request in &requests {
-        canokey_protocol::operation::validate_command(&request.command, options)?;
-    }
-    selected_operation(
-        Sequence {
-            pending: requests.into(),
-            current: None,
-            parse: Some(Box::new(move |response| parse(parse_response(response)?))),
-        },
-        options,
-    )
+    single(command::msg(message), options, move |response| {
+        parse(parse_response(response)?)
+    })
 }
 
 /// Select the FIDO2 applet and send one CTAP message within that selection.
 ///
-/// The operation negotiates SELECT (Phase::Select, so 6A82 from both AIDs maps to
+/// The operation negotiates SELECT (Phase::Select, so a final 6A82 maps to
 /// [`ErrorKind::UnsupportedDevice`]) followed by the wrapped CTAP command
 /// (Phase::Command). Everything else matches [`transceive_selected`].
 ///

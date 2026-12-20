@@ -14,8 +14,8 @@
 //! other applets. Depend on `canokey-ndef` directly only when you need NDEF
 //! access without the rest of the facade.
 //!
-//! These factories are profile-free: no NDEF behaviour is known to vary across
-//! firmware versions, so no `DeviceProfile` or compat capability is consulted.
+//! Prefer the `*_with_profile` factories to reject hardware without NDEF or
+//! an observed disabled applet before SELECT. Original factories need no profile.
 //! A failed applet SELECT reports 0x6A82 as [`ErrorKind::UnsupportedDevice`],
 //! which covers devices where the NDEF applet is disabled or absent.
 //!
@@ -550,4 +550,44 @@ pub fn write_message(message: &[u8], options: OperationOptions) -> Result<Operat
         },
         options,
     )
+}
+
+/// Read the capability container after checking NDEF availability.
+/// The profile is borrowed only at construction. See [`read_capability`]
+/// for framing, limits and errors. Unavailable NDEF fails before SELECT.
+pub fn read_capability_with_profile(
+    profile: &canokey_compat::DeviceProfile,
+    options: OperationOptions,
+) -> Result<Operation<NdefCapability>, Error> {
+    profile
+        .capability(canokey_compat::Capability::Ndef)
+        .require()?;
+    read_capability(options)
+}
+
+/// Read a message after checking NDEF availability. The profile is borrowed
+/// only at construction. See [`read_message`] for framing, limits and errors.
+/// Unavailable NDEF fails before SELECT.
+pub fn read_message_with_profile(
+    profile: &canokey_compat::DeviceProfile,
+    options: OperationOptions,
+) -> Result<Operation<NdefMessage>, Error> {
+    profile
+        .capability(canokey_compat::Capability::Ndef)
+        .require()?;
+    read_message(options)
+}
+
+/// Copy a replacement NDEF message after checking applet availability.
+/// The profile is borrowed only at construction. See [`write_message`] for
+/// limits, persistence and errors. Unavailable NDEF fails before SELECT.
+pub fn write_message_with_profile(
+    profile: &canokey_compat::DeviceProfile,
+    message: &[u8],
+    options: OperationOptions,
+) -> Result<Operation<()>, Error> {
+    profile
+        .capability(canokey_compat::Capability::Ndef)
+        .require()?;
+    write_message(message, options)
 }

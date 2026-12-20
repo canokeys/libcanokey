@@ -28,6 +28,7 @@ clientpin = [
 ]
 
 [dependencies]
+canokey-compat.workspace = true
 canokey-protocol.workspace = true
 aes = { version = "0.8", default-features = false, optional = true }
 cbc = { version = "0.1", default-features = false, features = ["block-padding"], optional = true }

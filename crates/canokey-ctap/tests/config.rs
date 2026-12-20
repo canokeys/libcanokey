@@ -122,3 +122,23 @@ fn enable_long_touch_for_reset_golden() {
     assert_eq!(advance_ok(&mut op, &[]), Step::Done);
     op.take_result().unwrap();
 }
+
+#[test]
+fn air_cannot_enable_a_physical_reset_gesture() {
+    use canokey_compat::{DeviceObservations, DeviceProfile};
+    let mut observed = DeviceObservations::new(b"4.0.0".to_vec());
+    observed.model = Some("CanoKey Air".into());
+    let profile = DeviceProfile::from_observations(observed).unwrap();
+    let token = token_v1();
+    let wrapped = canokey_ctap::for_profile(&profile, || {
+        enable_long_touch_for_reset(&token, PinUvAuthProtocol::V1, Default::default())
+    });
+    assert_eq!(wrapped.unwrap_err().kind, ErrorKind::UnsupportedFeature);
+    let result = canokey_ctap::config::enable_long_touch_for_reset_with_profile(
+        &profile,
+        &token,
+        PinUvAuthProtocol::V1,
+        Default::default(),
+    );
+    assert_eq!(result.unwrap_err().kind, ErrorKind::UnsupportedFeature);
+}

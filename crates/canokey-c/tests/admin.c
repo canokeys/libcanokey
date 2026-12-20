@@ -34,7 +34,48 @@ static void expect(cnk_operation_t *op,const uint8_t *cmd,size_t n) {
     assert(cnk_operation_command(op,buffer,&length)==CNK_OK&&length==n);
     assert(memcmp(buffer,cmd,n)==0);
 }
+static void air_profile(void) {
+    cnk_operation_t *op = NULL;
+    cnk_profile_t *profile = NULL, *linked = NULL;
+    uint32_t step, kind, support, evidence;
+    uint8_t mask;
+    const uint8_t firmware[] = "4.0.0\x90", model[] = "CanoKey Air\x90";
+    const uint8_t absent[] = {0x6d,0};
+    assert(cnk_probe_device_new(CNK_PROBE_MINIMAL,NULL,&op,NULL)==CNK_OK);
+    assert(cnk_operation_start(op,&step,NULL)==CNK_OK);
+    feed(op,ok,2);
+    feed(op,firmware,sizeof(firmware));
+    feed(op,model,sizeof(model));
+    feed(op,absent,2);
+    assert(cnk_operation_take_profile(op,&profile)==CNK_OK);
+    cnk_operation_free(op);
+    cnk_error_v1 error = {0};
+    error.struct_size = sizeof(error);
+    assert(cnk_profile_with_medium(profile,CNK_MEDIUM_USB,&linked,&error)==CNK_PROTOCOL_ERROR);
+    assert(!linked && error.kind==CNK_ERROR_UNSUPPORTED_FEATURE);
+    assert(cnk_profile_with_medium(profile,CNK_MEDIUM_NFC,&linked,NULL)==CNK_OK);
+    cnk_profile_free(profile);
+    assert(cnk_profile_device_kind(linked,&kind)==CNK_OK && kind==CNK_DEVICE_AIR);
+    assert(cnk_profile_admin_feature_mask(linked,&mask,NULL)==CNK_OK && mask==0x34);
+    assert(cnk_profile_capability(linked,CNK_CAP_ADMIN_NFC,&support,&evidence)==CNK_OK);
+    assert(support==CNK_SUPPORT_UNSUPPORTED && evidence==CNK_EVIDENCE_HARDWARE_MATRIX);
+    cnk_admin_request_v1 d = {0};
+    d.struct_size = sizeof(d);
+    d.kind = CNK_ADMIN_PASS_SLOTS;
+    op = NULL;
+    assert(cnk_admin_new(linked,&d,NULL,&op,&error)==CNK_PROTOCOL_ERROR);
+    assert(!op && error.kind==CNK_ERROR_UNSUPPORTED_FEATURE);
+    assert(cnk_profile_with_available_features(linked,0x1f,&profile,NULL)==CNK_OK);
+    assert(cnk_profile_admin_feature_mask(profile,&mask,NULL)==CNK_OK && mask==0x14);
+    cnk_profile_free(profile);
+    assert(cnk_profile_with_applet_configuration(linked,1,0x14,&profile,NULL)==CNK_OK);
+    cnk_profile_free(linked);
+    assert(cnk_profile_capability(profile,CNK_CAP_WEBAUTHN,&support,&evidence)==CNK_OK);
+    assert(support==CNK_SUPPORT_UNSUPPORTED && evidence==CNK_EVIDENCE_OBSERVED);
+    cnk_profile_free(profile);
+}
 int main(void) {
+    air_profile();
     cnk_profile_t *p=profile(); cnk_operation_t *op=NULL; uint32_t step=0;
     uint8_t pin[]={'6','5','4','3','2','1'};
     cnk_admin_request_v1 d={0};d.struct_size=sizeof(d);d.kind=CNK_ADMIN_CONFIGURE;

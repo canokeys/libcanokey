@@ -341,8 +341,8 @@ fn result(request: &Request, data: SecretBytes, legacy: bool) -> Result<Outcome,
 /// terminal empty 6985 after that speculative poll. A later-page failure discards
 /// codes but cannot roll back counter/time-state changes.
 ///
-/// SetDefault uses the two-slot dialect only when the profile confirms firmware
-/// 3.0.0 or newer ([`Capability::OathSetDefaultSlots`]). Firmware without that
+/// SetDefault requires keyboard output. It uses two slots from firmware
+/// 3.0.0 ([`Capability::OathSetDefaultSlots`]). Firmware without that
 /// confirmation uses the single-slot form with zero P1/P2 (unrecognized firmware
 /// already fails earlier at the OATH capability check), and a Long slot or
 /// append-enter request is then rejected with InvalidArgument before any I/O.
@@ -353,7 +353,8 @@ fn result(request: &Request, data: SecretBytes, legacy: bool) -> Result<Outcome,
 /// gate, so the machine sends SELECT then the command without VALIDATE even
 /// when the applet reports an access challenge; supplying an access key is
 /// rejected with InvalidArgument. They require 3.1.x or 4.0.x firmware
-/// ([`Capability::OathChallengeResponse`]).
+/// ([`Capability::OathSerial`] and [`Capability::OathChallengeResponse`]).
+/// Only ChallengeResponseHmac requires PASS. Calculations remain independent.
 ///
 /// # Errors
 /// Capability, input and known command-budget errors fail before execution.
@@ -366,6 +367,17 @@ pub fn operation(
     options: OperationOptions,
 ) -> Result<Operation<Outcome>, Error> {
     profile.capability(Capability::Oath).require()?;
+    match &request {
+        Request::GetSerial => profile.capability(Capability::OathSerial).require()?,
+        Request::ChallengeResponseHmac { .. } => profile
+            .capability(Capability::OathChallengeResponse)
+            .require()?,
+        Request::SetDefault { .. } => profile.capability(Capability::OathSetDefault).require()?,
+        Request::Put(credential) if credential.require_touch => {
+            profile.capability(Capability::TouchPolicy).require()?
+        }
+        _ => {}
+    }
     let challenge_response = matches!(
         request,
         Request::GetSerial | Request::ChallengeResponseHmac { .. }
@@ -375,11 +387,6 @@ pub fn operation(
         || challenge_response && access.is_some()
     {
         return Err(argument());
-    }
-    if challenge_response {
-        profile
-            .capability(Capability::OathChallengeResponse)
-            .require()?;
     }
     let legacy = profile.capability(Capability::OathLegacy).support == Support::Supported;
     let slots = profile.capability(Capability::OathSetDefaultSlots).support == Support::Supported;

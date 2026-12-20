@@ -137,6 +137,7 @@ name = "canokey-ctap"
 version = "0.1.8"
 dependencies = [
  "aes",
+ "canokey-compat",
  "canokey-protocol",
  "cbc",
  "hkdf",
@@ -161,6 +162,7 @@ dependencies = [
 name = "canokey-ndef"
 version = "0.1.8"
 dependencies = [
+ "canokey-compat",
  "canokey-protocol",
 ]
 

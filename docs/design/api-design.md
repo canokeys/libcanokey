@@ -63,7 +63,8 @@ A four-byte serial already observed by a bootstrap conversation may be supplied 
 read, avoiding a duplicate read at connection establishment.
 
 Capabilities distinguish Supported, Unsupported and Unknown; evidence distinguishes
-Observed, FirmwareMatrix and LatestKnownFallback. Firmware rules live in compat.
+Observed, HardwareMatrix, FirmwareMatrix and LatestKnownFallback. Hardware and
+firmware rules live in compat.
 Observed IDs override fallback names; 3.1+ IDs colliding with AES management (0A)
 or randomized Ed25519 (FF) remain raw observations and cannot authorize extension
 operations. Writes require evidenced mappings. An explicit compatibility option
@@ -83,6 +84,55 @@ builds use their declared numeric base version, reported by
 `DeclaredBaseVersion`. Unrecognized series such as 3.2.x or 4.1.x have
 `LatestKnownFallback` evidence. Features that require a recognized layout or
 write policy then fail with `CapabilityUnknown`.
+
+### Device compatibility matrix
+
+The existing Admin model read (`00 31 01 00 00`) supplies `DeviceProfile::kind()`.
+The parser matches the complete name, optionally prefixed by `CanoKey `, and
+retains the original text in `info().model()`. Missing, historical and other
+names yield `DeviceKind::Unknown`. Serial numbers, reader names and card links
+never identify a model. No additional discovery APDU is sent. The extensible
+family and hardware types leave room for future product identifiers and
+capability descriptors. Current enum values have no wire meaning.
+
+| Hardware or operation | Dev | Canary | Nano | Air |
+| --- | --- | --- | --- | --- |
+| Role | Diagnostics | Product | Product | Product |
+| Card links | USB | USB and NFC | USB | NFC |
+| Global NFC control | No | Yes | No | No |
+| NDEF | No | Yes | No | Yes |
+| PASS, USB keyboard, WebUSB | Firmware dependent | Yes | Yes | No |
+| OATH calculation, WebAuthn | Firmware dependent | Yes | Yes | Yes |
+| OpenPGP and PIV routes | USB | USB and NFC | USB | NFC |
+| Physical touch and LED | Yes | Yes | Yes | No |
+| Maximum byte 5 write mask | `2B` | `3F` | `2B` | `34` |
+| Whole-device reset presence | Touch | Touch over USB | Touch | NFC power-on |
+
+`capabilities()` describes hardware limits. `capability(key)` applies the
+applicable hardware, build, firmware and runtime rules. A known hardware
+exclusion returns `UnsupportedFeature` before SELECT or authentication.
+Unknown models retain the historical firmware gates for existing commands.
+Unknown hardware queries remain `Unknown`. A PIV operation still requires
+independent PIV discovery. An applet reset through Admin requires that applet
+to exist and requires Admin authorization even when applet access is disabled.
+
+`ConnectionMedium` describes the last link to the card. Use `Usb` for direct
+CCID or WebUSB and `Nfc` for an external contactless PC/SC reader, even if
+the reader plugs into USB. The default is `Unknown`. Set it on a fresh probe
+with `probe_device(options)?.with_medium(link)?` or copy a same-connection
+profile with `profile.with_medium(link)?`. Impossible links fail with
+`UnsupportedFeature`. Raw commands and selected-context helpers that receive
+no profile cannot check hardware.
+
+`Capability::Nfc` describes the interface. `AdminNfc` describes global switch
+control. `profile.medium()` describes the actual link. Independent permissions
+are queried with `profile.applet_enabled(AppletFeature::OpenPgpNfc)` or
+`AppletFeature::PivNfc`. These switch queries remain unknown without a
+configuration observation unless the feature is unavailable. Mixed USB/NFC
+permissions on a dual-interface device require an explicit medium. The
+operation then checks the corresponding route only.
+
+### Firmware and PIV discovery
 
 PIV re-selection clears authentication on the supported 2.x and 3.0.x firmware.
 The 3.1.x and 4.0.x release series preserve authorization on repeated PIV SELECT.
@@ -238,12 +288,35 @@ only their own VERIFY or CHANGE PIN command. PinStatus under `Existing` is the
 no-SELECT Admin PIN status entry: a single empty VERIFY. Empty VERIFY
 returns status data; submitted-PIN failures retain AdminPin and retries. The
 corresponding PIV profile-free no-SELECT entry remains `piv::get_pin_status_selected`.
-Factory reset rejects a supplied PIN and requires the card's existing
-blocked/physical-presence state.
-Applet resets use Admin authorization and destroy the named applet's data/credentials.
+
+`FactoryReset` rejects a supplied PIN. It sends `00 50 00 00 05` plus ASCII
+`RESET` once. Firmware requires **zero remaining Admin retries** and verifies
+presence before erasing anything. The library never submits guesses to reach
+this state. On touch hardware, current firmware requires five fresh short
+touches with releases. Canary requires explicit USB and rejects NFC. Air
+requires explicit NFC and a fresh, unconsumed one-time presence grant from the
+current NFC power-on. The card owns the grant and its expiry. An unspecified
+link for Canary or Air, or an unknown product on NFC, yields
+`CapabilityUnknown`. No grant is inferred from a successful SELECT.
+Individual applet resets destroy the named applet's data using Admin
+authorization. CTAP and PASS reset gates are independent.
 
 Configuration patches read current state, preserve unspecified fields and only write
-changes. Unknown feature bits remain observable and prevent unsafe feature overwrites.
+changes. The LED, NDEF read-only, NDEF enable and WebUSB landing controls
+have separate gates. Byte 5 uses bits 0 through 5 for PASS, OpenPGP USB,
+OpenPGP NFC, PIV USB, PIV NFC and WebAuthn. `admin_feature_mask()` requires
+the modern layout and intersects the hardware ceiling with any confirmed
+build limits supplied through `with_available_features(mask)`. Unknown
+request bits or values outside the requested mask are invalid arguments.
+Requesting even one unavailable bit rejects the entire patch before VERIFY.
+The full feature write uses `(original & !feature_mask) | feature_values`.
+Inactive or hardware-inapplicable bits outside the patch survive unchanged.
+
+After reading a modern `Configuration`, use
+`profile.with_applet_configuration(config.ndef_enabled(), config.features())?`
+to apply current switches without extra I/O. A disabled feature can still be
+re-enabled. Current switch values cannot establish build limits.
+Unknown feature bits remain observable and prevent unsafe feature overwrites.
 All patch fields are checked before the first write. Writes persist separately:
 `Outcome::confirmed_writes` is available through progress even after failure, and
 `reprobe_required` is set before a profile-affecting write is exposed. An unacknowledged
@@ -259,8 +332,12 @@ takes a Short or Long slot with Off, a printable ASCII password of at most
 and copy the raw dump with `cnk_operation_result_copy_bytes`.
 
 On 3.1.x and 4.0.x, CTAP SM2 configuration contains two signed big-endian i32
-identifiers. NFC commands are vendor
-hooks; a supported firmware layout does not establish vendor hardware support.
+identifiers. Keyboard map commands on these series require PASS hardware and
+Admin authorization for reads and writes. INS 46 uses P1 zero and P2 zero
+for the layout or one for the 256-byte table. INS 45 chains the 256-byte
+write with the layout ID in P2. Air rejects physical touch policies for OATH,
+OpenPGP and PIV and rejects LED controls. Ordinary credential use remains
+subject to the card's own presence policy.
 
 ### Historical Admin layouts
 
@@ -323,6 +400,8 @@ On 3.1.x and 4.0.x, `Request::GetSerial` returns the four-byte device serial.
 a PASS slot for a challenge of at most 64 bytes. Configure the key through
 the Admin PASS slot API. An unconfigured HMAC slot returns `NotFound`.
 Pass no OATH access key for either request, including on protected applets.
+Air supports OATH calculation and the independent serial read. It rejects
+`SetDefault` and PASS HMAC challenges before OATH authentication.
 
 ### Historical OATH commands
 
@@ -400,9 +479,10 @@ to 44; unrelated requests preserve the failure.
 
 ## NDEF
 
-`ndef::read_capability`, `ndef::read_message` and `ndef::write_message` are
-profile-free: no NDEF behavior is known to vary across firmware versions, so no
-`DeviceProfile` or capability is consulted. The applet (AID D2 76 00 00 85 01
+Prefer `ndef::read_capability_with_profile`, `read_message_with_profile` and
+`write_message_with_profile`. These reject Dev, Nano and observed disabled
+NDEF before SELECT. The original profile-free forms remain available.
+The applet (AID D2 76 00 00 85 01
 01) stores one message in a Type 4 Tag style data file: bytes [0..2) hold the
 big-endian message length (NLEN), followed by NLEN message bytes. Operations
 select the applet, then select files by ID: the 15-byte capability container
@@ -441,20 +521,28 @@ The CTAP crate implements the ISO 7816 transport envelope of CTAP/FIDO2 and,
 on top of it, a typed CTAP2 client layer; WebAuthn ceremonies remain
 host-side. At the envelope level the caller supplies the complete raw CTAP
 message (first byte the CTAP command) and interprets the returned payload.
-`ctap::transceive` first selects the USB management AID
-(`ctap::FIDO2_USB_AID` F0 43 41 4E 4F 46 49 44), required on CCID/WebUSB
-from firmware 3.1.2. Only SELECT status 6A82 triggers one fallback to the
-standard AID (`ctap::FIDO2_AID` A0 00 00 06 47 2F 00 01) for legacy firmware
-and NFC. Both use `00 A4 04 00 08 <AID>` without Le. This negotiation applies
-to all standalone CTAP2, U2F and management operations, consumes the normal
-exchange budget, and never replays a CTAP command or reselects mid-operation.
+Use `ctap::for_profile(&profile, || ctap::get_info(Default::default()))?`
+to check WebAuthn access before construction and apply the profile's link.
+For standalone operations without a profile, call `.with_medium(link)?`
+before start. This applies to GetInfo, ClientPIN, Credential Management,
+Authenticator Config, large blobs, CTAP2 and U2F. All share one selection
+state machine and the operation's normal exchange budget.
+
+| Card link | First SELECT AID | On SELECT `6A82` |
+| --- | --- | --- |
+| USB CCID or WebUSB | `F043414E4F464944` | Try `A0000006472F0001` once for legacy firmware |
+| NFC | `A0000006472F0001` | Fail immediately |
+| Unknown or omitted | `F043414E4F464944` | Same fallback as USB |
+
+Both selectors use `00 A4 04 00 08 <AID>` without Le. The USB management
+AID is required on direct USB from 3.1.2. Selection completes before the
+first command. No later error can cause reselection or replay.
 This follows [canokey-core PR #190](https://github.com/canokeys/canokey-core/pull/190).
 After successful selection the operation sends the message;
 `ctap::transceive_selected` sends the wrapped command without SELECT for a
 caller-owned selected context; `ctap::select_application` performs selection
 only. `ctap::command::{select, select_standard, msg}` are raw logical-command builders without
-status mapping for composition in other conversations. All factories are
-profile-free.
+status mapping for composition in other conversations.
 
 A CTAP message is wrapped as `80 10 00 00 <Lc> <message>` with no Le. Messages
 up to 255 bytes use short Lc; longer messages use the extended three-byte Lc
@@ -467,7 +555,7 @@ by the payload, concatenated across continuation fragments.
 `CtapResponse::status` exposes non-success CTAP codes raw rather than mapping
 them to transport errors. The payload is zeroized and redacted from Debug.
 
-6A82 on both SELECT attempts maps to UnsupportedDevice, 6985 to ConditionsNotSatisfied and
+6A82 on the final SELECT maps to UnsupportedDevice, 6985 to ConditionsNotSatisfied and
 6D00 to UnsupportedFeature; other status words remain UnexpectedStatusWord with
 the raw value. A successful status word with an empty response body (no CTAP
 status byte) fails as InvalidResponse in the Parsing phase. An empty message
@@ -476,7 +564,7 @@ fails construction with InvalidArgument before any I/O.
 Use `ctap::ctap2` for `get_info`, `make_credential`, `get_assertion`,
 `get_next_assertion`, `reset` and `selection`. These operations perform their
 own FIDO selection. Hold the connection exclusively across an assertion
-sequence. Factories are profile-free, so use the returned `AuthenticatorInfo`
+sequence. Use the returned `AuthenticatorInfo`
 to choose supported options and algorithms. The raw getInfo map is also
 available. Firmware 4.0.x can advertise ES384, Ed448 and all three ML-DSA sets.
 Use CTAP2 on 4.0.x, where U2F commands return 6D00.
@@ -562,10 +650,10 @@ response must have an empty payload. Construction enforces
 `MIN_MIN_PIN_LENGTH` (4) and `MAX_MIN_PIN_LENGTH_RP_IDS` (4) before any I/O.
 All three subcommands are persistent configuration changes. Enabling alwaysUv
 requires user verification on CTAP2 and disables U2F registration and
-authentication on 3.1.x. The
-long-touch-for-reset option makes a reset require holding the touch for up to
-30 seconds, and because the reset wait loop is not skipped over NFC, an NFC
-reset then always times out; only a full authenticatorReset reverses it.
+authentication on 3.1.x. Use `enable_long_touch_for_reset_with_profile` to
+reject hardware without physical touch before computing token authentication.
+The persistent long-touch setting applies to authenticatorReset only.
+Timing and NFC behavior vary by firmware. There is no undo subcommand.
 
 `ctap::largeblob` (also `clientpin`) implements authenticatorLargeBlobs
 (0x0C). `read_array` owns the fragmentation of the serialized large-blob
@@ -655,6 +743,13 @@ copies; immutable UI strings cannot promise erasure. Secret results remain owned
 until take/drop and must not be logged.
 
 ## Bindings
+
+`cnk_profile_device_kind`, `cnk_profile_capability` and
+`cnk_profile_admin_feature_mask` query immutable snapshots. Capability queries
+return separate `CNK_SUPPORT_*` and `CNK_EVIDENCE_*` codes.
+`cnk_profile_with_medium`, `cnk_profile_with_available_features` and
+`cnk_profile_with_applet_configuration` return independent handles. Release
+each with `cnk_profile_free`. Existing option and request layouts are unchanged.
 
 Selected version/configuration probes do not invent a profile or authenticate.
 RNG checks the live PIV version before bounded generation and owns zeroizing

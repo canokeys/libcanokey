@@ -9,8 +9,8 @@
 //! keys, no trailing bytes) and structural violations fail as
 //! [`ErrorKind::InvalidResponse`] in [`Phase::Parsing`](canokey_protocol::Phase::Parsing).
 //!
-//! All factories are profile-free: they enforce the CTAP2 specification, not
-//! any authenticator's advertised capabilities. Card-controlled allocation is
+//! Use [`crate::for_profile`] to apply device and link restrictions. Check
+//! advertised options separately through getInfo. Card-controlled allocation is
 //! bounded by the operation's response limits and the CBOR nesting limit.
 
 use crate::authdata::AuthenticatorData;
@@ -1105,7 +1105,7 @@ pub fn get_next_assertion(
 ///
 /// **This wipes all FIDO state on the device**: every credential, the PIN
 /// and all pinUvAuthTokens. Authenticators typically require the command
-/// within seconds of power-up plus a user-presence touch; failures surface
+/// within seconds of power-up with card-enforced presence. Failures surface
 /// as 0x30 NOT_ALLOWED or 0x2F USER_ACTION_TIMEOUT (both
 /// [`ErrorKind::ConditionsNotSatisfied`]). Nothing is retried automatically.
 ///

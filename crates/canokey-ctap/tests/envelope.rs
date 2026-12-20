@@ -312,3 +312,33 @@ fn management_machines_support_fallback() {
     assert_eq!(enumerate.advance(&[0x2e, 0x90, 0]).unwrap(), Step::Done);
     assert!(enumerate.take_result().unwrap().is_empty());
 }
+
+#[cfg(feature = "clientpin")]
+#[test]
+fn nfc_management_selects_standard_once_and_fails_closed() {
+    use canokey_ctap::{config, credmgmt, get_pin_retries, ConnectionMedium, PinUvAuthProtocol};
+    fn check<T>(op: Operation<T>) {
+        let mut op = op.with_medium(ConnectionMedium::Nfc).unwrap();
+        op.start().unwrap();
+        assert_eq!(op.command().unwrap().as_bytes(), STANDARD_SELECT);
+        let e = op.advance(&[0x6a, 0x82]).unwrap_err();
+        assert_eq!(
+            (e.kind, e.phase),
+            (ErrorKind::UnsupportedDevice, Phase::Select)
+        );
+        assert!(op.command().is_err());
+    }
+    let token = support::token_v1();
+    check(get_pin_retries(PinUvAuthProtocol::V1, Default::default()).unwrap());
+    check(credmgmt::enumerate_rps(&token, PinUvAuthProtocol::V1, Default::default()).unwrap());
+    check(config::toggle_always_uv(&token, PinUvAuthProtocol::V1, Default::default()).unwrap());
+    let mut op = config::toggle_always_uv(&token, PinUvAuthProtocol::V1, Default::default())
+        .unwrap()
+        .with_medium(ConnectionMedium::Nfc)
+        .unwrap();
+    op.start().unwrap();
+    op.advance(&[0x90, 0]).unwrap();
+    assert_eq!(op.command().unwrap().as_bytes()[5], 0x0d);
+    assert_eq!(op.advance(&[0x6a, 0x82]).unwrap_err().phase, Phase::Command);
+    assert!(op.command().is_err());
+}

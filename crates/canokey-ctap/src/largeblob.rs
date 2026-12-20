@@ -198,16 +198,9 @@ fn parse_config(bytes: &[u8]) -> Result<Vec<u8>, Error> {
         .to_vec())
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Stage {
-    Select,
-    Exchange,
-}
-
 /// The state machine behind [`read_array`]: SELECT, then `get` fragments of
 /// `chunk` bytes at increasing offsets until a short or empty fragment.
 struct ReadArray {
-    stage: Stage,
     chunk: u64,
     offset: u64,
     /// Remaining read commands within the operation's exchange budget.
@@ -224,49 +217,38 @@ impl ReadArray {
 }
 impl Machine<Vec<u8>> for ReadArray {
     fn next(&mut self, response: Option<ResponseData>) -> Result<Action<Vec<u8>>, Error> {
-        match self.stage {
-            Stage::Select => match response {
-                None => Ok(Action::Command(command::select())),
-                Some(response) => {
-                    response.ensure_success(Phase::Select)?;
-                    self.stage = Stage::Exchange;
-                    self.read_command()
-                }
-            },
-            Stage::Exchange => {
-                let response = response.ok_or_else(|| Error::new(ErrorKind::ProtocolViolation))?;
-                let (status, payload) = split_status(&response)?;
-                if let Some(error) = status.into_error(Phase::Command) {
-                    return Err(error);
-                }
-                let bytes = parse_config(payload)?;
-                if bytes.len() as u64 > self.chunk {
-                    // The authenticator must never return more than requested.
-                    return Err(invalid());
-                }
-                if self.buffer.len() + bytes.len() > MAX_LARGE_BLOB_ARRAY_BYTES {
-                    return Err(Error::new(ErrorKind::LimitExceeded).at(Phase::Parsing));
-                }
-                self.buffer.extend_from_slice(&bytes);
-                if (bytes.len() as u64) < self.chunk {
-                    // A short or empty substring ends the array.
-                    return Ok(Action::Done(std::mem::take(&mut self.buffer)));
-                }
-                if self.remaining_reads == 0 {
-                    return Err(Error::new(ErrorKind::LimitExceeded).at(Phase::Parsing));
-                }
-                self.remaining_reads -= 1;
-                self.offset += self.chunk;
-                self.read_command()
-            }
+        let Some(response) = response else {
+            return self.read_command();
+        };
+        let (status, payload) = split_status(&response)?;
+        if let Some(error) = status.into_error(Phase::Command) {
+            return Err(error);
         }
+        let bytes = parse_config(payload)?;
+        if bytes.len() as u64 > self.chunk {
+            // The authenticator must never return more than requested.
+            return Err(invalid());
+        }
+        if self.buffer.len() + bytes.len() > MAX_LARGE_BLOB_ARRAY_BYTES {
+            return Err(Error::new(ErrorKind::LimitExceeded).at(Phase::Parsing));
+        }
+        self.buffer.extend_from_slice(&bytes);
+        if (bytes.len() as u64) < self.chunk {
+            // A short or empty substring ends the array.
+            return Ok(Action::Done(std::mem::take(&mut self.buffer)));
+        }
+        if self.remaining_reads == 0 {
+            return Err(Error::new(ErrorKind::LimitExceeded).at(Phase::Parsing));
+        }
+        self.remaining_reads -= 1;
+        self.offset += self.chunk;
+        self.read_command()
     }
 }
 
 /// The state machine behind [`write_array`]: SELECT, then every prebuilt
 /// `set` fragment message in order; each response must be empty.
 struct WriteArray {
-    stage: Stage,
     messages: VecDeque<Vec<u8>>,
 }
 impl WriteArray {
@@ -279,28 +261,18 @@ impl WriteArray {
 }
 impl Machine<()> for WriteArray {
     fn next(&mut self, response: Option<ResponseData>) -> Result<Action<()>, Error> {
-        match self.stage {
-            Stage::Select => match response {
-                None => Ok(Action::Command(command::select())),
-                Some(response) => {
-                    response.ensure_success(Phase::Select)?;
-                    self.stage = Stage::Exchange;
-                    self.next_fragment()
-                }
-            },
-            Stage::Exchange => {
-                let response = response.ok_or_else(|| Error::new(ErrorKind::ProtocolViolation))?;
-                let (status, payload) = split_status(&response)?;
-                if let Some(error) = status.into_error(Phase::Command) {
-                    return Err(error);
-                }
-                // A successful set returns an empty payload.
-                if !payload.is_empty() {
-                    return Err(invalid());
-                }
-                self.next_fragment()
-            }
+        let Some(response) = response else {
+            return self.next_fragment();
+        };
+        let (status, payload) = split_status(&response)?;
+        if let Some(error) = status.into_error(Phase::Command) {
+            return Err(error);
         }
+        // A successful set returns an empty payload.
+        if !payload.is_empty() {
+            return Err(invalid());
+        }
+        self.next_fragment()
     }
 }
 
@@ -369,10 +341,8 @@ pub fn read_array(options: OperationOptions) -> Result<Operation<Vec<u8>>, Error
     for message in [&message, &last] {
         validate_command(&command::msg(message), options)?;
     }
-    validate_command(&command::select(), options)?;
     crate::selected_operation(
         ReadArray {
-            stage: Stage::Select,
             chunk: chunk as u64,
             offset: 0,
             // SELECT consumes one exchange of the budget.
@@ -486,12 +456,5 @@ pub fn write_array(
     if messages.len() > options.limits.max_exchanges.saturating_sub(1) {
         return Err(Error::new(ErrorKind::LimitExceeded));
     }
-    validate_command(&command::select(), options)?;
-    crate::selected_operation(
-        WriteArray {
-            stage: Stage::Select,
-            messages,
-        },
-        options,
-    )
+    crate::selected_operation(WriteArray { messages }, options)
 }

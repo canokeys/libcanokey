@@ -18,6 +18,43 @@ enum { CNK_OK=0, CNK_INVALID_ARGUMENT=1, CNK_INVALID_STATE=2,
        CNK_PROTOCOL_ERROR=5, CNK_PANIC=6 };
 enum { CNK_STEP_EXCHANGE=1, CNK_STEP_DONE=2 };
 enum { CNK_PROBE_MINIMAL=0, CNK_PROBE_PIV=1 };
+/* Family codes are local ABI values, independent of any firmware ID. */
+enum { CNK_DEVICE_UNKNOWN=0, CNK_DEVICE_DEV=1, CNK_DEVICE_CANARY=2,
+       CNK_DEVICE_NANO=3, CNK_DEVICE_AIR=4 };
+enum { CNK_MEDIUM_UNKNOWN=0, CNK_MEDIUM_USB=1, CNK_MEDIUM_NFC=2 };
+enum { CNK_EVIDENCE_OBSERVED=1, CNK_EVIDENCE_FIRMWARE_MATRIX=2,
+       CNK_EVIDENCE_LATEST_KNOWN_FALLBACK=3, CNK_EVIDENCE_HARDWARE_MATRIX=4 };
+enum { CNK_CAP_USB=1,
+       CNK_CAP_NFC=2,
+       CNK_CAP_NFC_POWER_ON_PRESENCE=3,
+       CNK_CAP_PHYSICAL_TOUCH=4,
+       CNK_CAP_LED=5,
+       CNK_CAP_ADMIN_NFC=6,
+       CNK_CAP_ADMIN_LED=7,
+       CNK_CAP_ADMIN_NDEF=8,
+       CNK_CAP_ADMIN_NDEF_READ_ONLY=9,
+       CNK_CAP_ADMIN_WEBUSB=10,
+       CNK_CAP_ADMIN_KEYMAP=11,
+       CNK_CAP_ADMIN_PASS_CONFIG=12,
+       CNK_CAP_ADMIN_PASS_RESET=13,
+       CNK_CAP_ADMIN_CTAP_RESET=14,
+       CNK_CAP_ADMIN_NDEF_RESET=15,
+       CNK_CAP_ADMIN_OATH_RESET=16,
+       CNK_CAP_ADMIN_OPENPGP_RESET=17,
+       CNK_CAP_ADMIN_PIV_RESET=18,
+       CNK_CAP_ADMIN_FACTORY_RESET=19,
+       CNK_CAP_OATH=20,
+       CNK_CAP_OATH_SERIAL=21,
+       CNK_CAP_OATH_SET_DEFAULT=22,
+       CNK_CAP_OATH_CHALLENGE_RESPONSE=23,
+       CNK_CAP_NDEF=24,
+       CNK_CAP_WEBAUTHN=25,
+       CNK_CAP_OPENPGP=26,
+       CNK_CAP_PIV=27,
+       CNK_CAP_ADMIN_KEYBOARD=28,
+       CNK_CAP_ADMIN_KEYBOARD_RETURN=29,
+       CNK_CAP_ADMIN_PUBLIC_NFC_STATUS=30,
+       CNK_CAP_TOUCH_POLICY=31 };
 enum { CNK_SUPPORT_UNKNOWN=0, CNK_SUPPORT_SUPPORTED=1, CNK_SUPPORT_UNSUPPORTED=2 };
 enum { CNK_ERROR_INVALID_ARGUMENT=1, CNK_ERROR_INVALID_PIN=2,
        CNK_ERROR_INVALID_RESPONSE=3, CNK_ERROR_PROTOCOL_VIOLATION=4,
@@ -298,6 +335,18 @@ cnk_status_t cnk_profile_firmware_text(const cnk_profile_t *,uint8_t *,size_t *)
  * enabled=0/1; never infer from lost responses. Caller owns the new *out. */
 cnk_status_t cnk_profile_with_legacy_piv_extensions(const cnk_profile_t *, uint32_t enabled,
  cnk_profile_t **out, cnk_error_v1 *error);
+/* Local queries. Pass distinct writable support and evidence outputs.
+ * A profile must remain live during each call. Copy functions return a
+ * separate handle to release with cnk_profile_free, or NULL on failure.
+ * Direct CCID/WebUSB is USB. A PC/SC contactless reader uses NFC. */
+cnk_status_t cnk_profile_device_kind(const cnk_profile_t *,uint32_t *);
+cnk_status_t cnk_profile_capability(const cnk_profile_t *,uint32_t feature,uint32_t *support,uint32_t *evidence);
+cnk_status_t cnk_profile_admin_feature_mask(const cnk_profile_t *,uint8_t *,cnk_error_v1 *);
+cnk_status_t cnk_profile_with_medium(const cnk_profile_t *,uint32_t medium,cnk_profile_t **out,cnk_error_v1 *);
+/* Optional confirmed build mask. Current on/off flags cannot establish availability. */
+cnk_status_t cnk_profile_with_available_features(const cnk_profile_t *,uint8_t mask,cnk_profile_t **out,cnk_error_v1 *);
+/* Use bytes 3 and 5 from modern Admin READ CONFIG on this connection. */
+cnk_status_t cnk_profile_with_applet_configuration(const cnk_profile_t *,uint8_t ndef_enabled,uint8_t features,cnk_profile_t **out,cnk_error_v1 *);
 cnk_status_t cnk_profile_piv_support(const cnk_profile_t *,uint32_t *);
 /* Resolution reports the profile's observed mapping, not authorization. */
 cnk_status_t cnk_profile_piv_algorithm_from_wire(const cnk_profile_t *,uint32_t,uint32_t *);

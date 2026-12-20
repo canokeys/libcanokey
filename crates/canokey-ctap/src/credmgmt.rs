@@ -367,7 +367,6 @@ fn split_status(response: &ResponseData) -> Result<(CtapStatus, &[u8]), Error> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
-    Select,
     Begin,
     GetNext,
 }
@@ -389,16 +388,10 @@ struct Enumerate<T> {
 impl<T: Send> Machine<Vec<T>> for Enumerate<T> {
     fn next(&mut self, response: Option<ResponseData>) -> Result<Action<Vec<T>>, Error> {
         match self.stage {
-            Stage::Select => match response {
-                None => Ok(Action::Command(command::select())),
-                Some(response) => {
-                    response.ensure_success(Phase::Select)?;
-                    self.stage = Stage::Begin;
-                    Ok(Action::Command(command::msg(&self.begin_message)))
-                }
-            },
             Stage::Begin => {
-                let response = response.ok_or_else(|| Error::new(ErrorKind::ProtocolViolation))?;
+                let Some(response) = response else {
+                    return Ok(Action::Command(command::msg(&self.begin_message)));
+                };
                 let (status, payload) = split_status(&response)?;
                 if status.raw() == STATUS_NO_CREDENTIALS {
                     return Ok(Action::Done(Vec::new()));
@@ -466,7 +459,6 @@ fn enumerate<T: Send + 'static>(
         }
         validate_command(&command::msg(message), options)?;
     }
-    validate_command(&command::select(), options)?;
     // SELECT and the Begin command each consume at least one exchange; the
     // remaining budget bounds the GetNext loop. Physical exchanges beyond
     // this (chaining, continuation) are still caught by the operation's own
@@ -474,7 +466,7 @@ fn enumerate<T: Send + 'static>(
     let max_get_next = options.limits.max_exchanges.saturating_sub(2) as u64;
     crate::selected_operation(
         Enumerate {
-            stage: Stage::Select,
+            stage: Stage::Begin,
             begin_message,
             get_next_message,
             total_key,

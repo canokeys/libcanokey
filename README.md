@@ -32,14 +32,17 @@ operation loop, buffer-size queries and handle cleanup.
 
 ## Exchange APDUs
 
+This example uses the workspace API. For the new device queries and link
+selection, depend on the local `crates/canokey` path until the next release.
 Use one raw exchange per loop iteration. The response must include SW1/SW2.
 Hold the connection exclusively from `start` through completion and leave
 61xx continuation and 6Cxx handling to libcanokey.
 
 ```rust,ignore
-use canokey::{probe_device, ProbeOptions, Step};
+use canokey::{probe_device, ConnectionMedium, ProbeOptions, Step};
 
-let mut probe = probe_device(ProbeOptions::default())?;
+// Direct CCID or WebUSB. Use Nfc for a contactless PC/SC reader.
+let mut probe = probe_device(ProbeOptions::default())?.with_medium(ConnectionMedium::Usb)?;
 let mut step = probe.start()?;
 while step == Step::Exchange {
     let response = my_card_transmit(probe.command()?.as_bytes())?;
@@ -48,9 +51,15 @@ while step == Step::Exchange {
 let profile = probe.take_result()?;
 ```
 
-Use the resulting profile to construct PIV operations. Refresh it after
-reconnecting or changing the algorithm configuration. If an exchange fails,
-drain or isolate outstanding I/O before reusing the connection. A failed write
+The workspace API identifies Dev, Canary, Nano and Air from the existing
+Admin probe. Check `profile.kind()` and `profile.capabilities()` for hardware,
+or `profile.capability(key)` for operation support. Use
+`ctap::for_profile(&profile, || ctap::get_info(Default::default()))?` for
+link-aware FIDO selection and `ndef::read_message_with_profile` for NDEF.
+See the [device compatibility matrix](docs/design/api-design.md#device-compatibility-matrix).
+
+Refresh the profile after reconnecting or changing device configuration.
+If an exchange fails, drain or isolate outstanding I/O before reusing the connection. A failed write
 can still have changed the card.
 [Runnable Rust probe](crates/canokey/examples/probe.rs) · [API contracts](docs/design/api-design.md)
 

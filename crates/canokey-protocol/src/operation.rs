@@ -8,6 +8,18 @@ use crate::{
 };
 use std::collections::VecDeque;
 
+/// Caller-reported link to the card, independent of host API and APDU limits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ConnectionMedium {
+    /// No observation. Retain the operation's historical selection behavior.
+    #[default]
+    Unknown,
+    /// Direct USB CCID or WebUSB.
+    Usb,
+    /// Contactless, including a PC/SC reader attached to the host by USB.
+    Nfc,
+}
+
 /// Caller-reported limits for a raw transport exchange.
 /// Defaults to short APDUs: 261 command bytes and 258 response bytes.
 #[derive(Clone, Copy, Debug)]
@@ -192,6 +204,9 @@ pub mod engine {
         Done(T),
     }
     pub trait Machine<T>: Send {
+        fn set_medium(&mut self, _: ConnectionMedium) -> Result<(), Error> {
+            Err(Error::new(ErrorKind::InvalidArgument))
+        }
         fn next(&mut self, response: Option<ResponseData>) -> Result<Action<T>, Error>;
         fn progress(&self) -> Option<&T> {
             None
@@ -430,6 +445,8 @@ impl ConversationState {
 /// # Ok::<(), canokey_protocol::Error>(())
 /// ```
 pub struct Operation<T> {
+    // Static requirements for composition by profile-aware factories.
+    requires_physical_touch: bool,
     machine: Option<Box<dyn Machine<T>>>,
     conversation: Option<ConversationState>,
     output: Option<T>,
@@ -454,6 +471,7 @@ impl<T> Operation<T> {
         options: OperationOptions,
     ) -> Result<Self, Error> {
         Ok(Self {
+            requires_physical_touch: false,
             machine: Some(Box::new(machine)),
             conversation: None,
             output: None,
@@ -465,6 +483,39 @@ impl<T> Operation<T> {
             response_bytes: 0,
         })
     }
+    /// Declare a physical touch requirement for profile-aware composition.
+    /// This does not advance the operation or assert presence.
+    #[doc(hidden)]
+    pub fn requiring_physical_touch(mut self) -> Self {
+        self.requires_physical_touch = true;
+        self
+    }
+
+    /// Whether a factory explicitly marked a physical touch requirement.
+    /// Absence of this marker says nothing about card-side policy.
+    #[doc(hidden)]
+    pub fn requires_physical_touch(&self) -> bool {
+        self.requires_physical_touch
+    }
+
+    /// Set the link for a newly constructed probe or standalone CTAP operation.
+    /// This consumes the operation without starting it. Profile-based applet
+    /// constructors instead take their link from the profile at construction.
+    ///
+    /// # Errors
+    /// Returns InvalidArgument for operations without link negotiation and
+    /// OperationStateError after start or cancellation.
+    pub fn with_medium(mut self, medium: ConnectionMedium) -> Result<Self, Error> {
+        if self.state != OperationState::Created {
+            return Err(state_error());
+        }
+        self.machine
+            .as_mut()
+            .ok_or_else(state_error)?
+            .set_medium(medium)?;
+        Ok(self)
+    }
+
     /// Inspect the local lifecycle without advancing execution.
     pub fn state(&self) -> OperationState {
         self.state

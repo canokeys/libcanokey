@@ -13,4 +13,5 @@ description = "Caller-owned CanoKey NDEF message operations"
 readme = "README.md"
 
 [dependencies]
+canokey-compat.workspace = true
 canokey-protocol.workspace = true

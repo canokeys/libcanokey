@@ -220,6 +220,9 @@ pub(crate) fn prepare_set_management_key(
 ) -> Result<Sequence<MutationResult>, Error> {
     require(profile)?;
     profile.management_key_support(key.algorithm()).require()?;
+    if touch == ManagementTouchPolicy::Always {
+        profile.capability(Capability::TouchPolicy).require()?;
+    }
     if touch == ManagementTouchPolicy::Always && key.algorithm() != ManagementKeyAlgorithm::Aes192 {
         return Err(Error::new(ErrorKind::UnsupportedFeature));
     }

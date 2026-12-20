@@ -20,7 +20,10 @@
 //! (section "Profiles and probing") in the repository.
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]
+mod device;
+pub use canokey_protocol::ConnectionMedium;
 use canokey_protocol::{Error, ErrorKind};
+pub use device::{AppletFeature, DeviceCapabilities, DeviceKind};
 use std::collections::BTreeMap;
 /// Parsed actual CanoKey firmware version, separate from the PIV compatibility version.
 /// This parser is deliberately not a full SemVer implementation.
@@ -106,6 +109,8 @@ pub enum Evidence {
     Observed,
     /// A rule for a recognized firmware range or compatible series, including development builds.
     FirmwareMatrix,
+    /// Hardware rule for the observed Admin model, including missing evidence.
+    HardwareMatrix,
     /// Conservative stable behavior for firmware outside the recognized matrix.
     LatestKnownFallback,
 }
@@ -134,6 +139,50 @@ impl CapabilityStatus {
 /// Semantic feature keys used by the current compatibility model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Capability {
+    /// Physical USB interface.
+    Usb,
+    /// Physical NFC interface, independent of Admin switch support.
+    Nfc,
+    /// One-time NFC power-on user presence.
+    NfcPowerOnPresence,
+    /// Physical touch sensor.
+    PhysicalTouch,
+    /// Physical LED.
+    Led,
+    /// Explicit policies requiring physical touch.
+    TouchPolicy,
+    /// NDEF applet access with observed enablement applied.
+    Ndef,
+    /// WebAuthn applet access with observed enablement applied.
+    WebAuthn,
+    /// OATH keyboard binding, including the historical single-slot form.
+    OathSetDefault,
+    /// OATH serial read independent of PASS.
+    OathSerial,
+    /// LED configuration.
+    AdminLed,
+    /// NDEF enable switch.
+    AdminNdef,
+    /// NDEF read-only control, including 1.3.
+    AdminNdefReadOnly,
+    /// WebUSB landing-page control.
+    AdminWebUsb,
+    /// Keyboard layout and HID table commands.
+    AdminKeymap,
+    /// Admin reset of OpenPGP data.
+    AdminOpenPgpReset,
+    /// Admin reset of PIV data.
+    AdminPivReset,
+    /// Admin reset of OATH data.
+    AdminOathReset,
+    /// Admin reset of NDEF data.
+    AdminNdefReset,
+    /// Admin reset of CTAP data.
+    AdminCtapReset,
+    /// Admin reset of PASS data.
+    AdminPassReset,
+    /// Whole-device reset eligibility before card-enforced retries and presence.
+    AdminFactoryReset,
     /// Baseline OpenPGP commands; individual features have separate gates.
     OpenPgp,
     /// OpenPGP constructed 65/6E/7A responses carry outer tags from 2.0.
@@ -167,12 +216,11 @@ pub enum Capability {
     /// OATH SET DEFAULT accepts two touch slots and an append-enter flag from
     /// 3.0.0. Older firmware accepts only the single-slot, no-enter form.
     OathSetDefaultSlots,
-    /// OATH serial and PASS HMAC-SHA1 challenge-response commands on 3.1.x
-    /// and 4.0.x. Both commands work without OATH access validation.
+    /// PASS HMAC-SHA1 challenge-response without OATH access validation.
     OathChallengeResponse,
     /// Baseline Admin commands; layouts and newer commands have separate gates.
     Admin,
-    /// Admin NDEF/WebUSB availability flags introduced in 1.5.2.
+    /// Compatibility query requiring both AdminNdef and AdminWebUsb.
     AdminNdefWebUsb,
     /// Admin keyboard interface switch, removed in 3.0.
     AdminKeyboard,
@@ -182,7 +230,7 @@ pub enum Capability {
     AdminLegacyPivExtensions,
     /// Admin 09 configures OpenPGP touch on 1.3; it resets CTAP on 3.x.
     AdminLegacyOpenPgpTouch,
-    /// CTAP and PASS resets introduced in 3.0.
+    /// Compatibility query requiring both AdminCtapReset and AdminPassReset.
     AdminCtapPassReset,
     /// Admin PASS configuration read/write (INS 43/44), introduced in 3.0.0.
     /// Both commands require Admin PIN authorization.
@@ -506,6 +554,7 @@ pub enum CompatibilityWarning {
 /// Reprobe after connection replacement or protocol-affecting configuration changes.
 #[derive(Clone, Debug)]
 pub struct DeviceProfile {
+    device: device::Device,
     info: DeviceInfo,
     config: Option<AlgorithmConfig>,
     legacy_piv_extensions: Option<bool>,
@@ -562,6 +611,7 @@ impl DeviceProfile {
                 .push(CompatibilityWarning::DeclaredBaseVersion);
         }
         Ok(Self {
+            device: device::Device::new(observations.model.as_deref()),
             info: DeviceInfo {
                 firmware_text: observations.firmware_text,
                 firmware,
@@ -609,7 +659,21 @@ impl DeviceProfile {
     /// Never probes the card or changes this snapshot.
     pub fn capability(&self, feature: Capability) -> CapabilityStatus {
         use {Evidence::*, Support::*};
+        if let Some(status) = self.device_status(feature) {
+            return status;
+        }
         match feature {
+            Capability::AdminLed
+            | Capability::AdminNdefReadOnly
+            | Capability::AdminFactoryReset
+            | Capability::AdminOpenPgpReset
+            | Capability::AdminPivReset
+            | Capability::AdminOathReset
+            | Capability::AdminNdefReset
+            | Capability::TouchPolicy
+            | Capability::OathSetDefault
+            | Capability::WebAuthn
+            | Capability::Ndef => return self.firmware_range((1, 3, 0), (3, 1, 0)),
             Capability::PivReset => return self.firmware_range((1, 3, 0), (3, 1, 0)),
             Capability::PivSelectResetsAuthentication => {
                 return self.firmware_range((2, 0, 0), (3, 0, 3))
@@ -624,7 +688,11 @@ impl DeviceProfile {
             }
             Capability::OathReliablePagination => return self.firmware_range((3, 0, 1), (3, 1, 0)),
             Capability::OathSetDefaultSlots => return self.firmware_range((3, 0, 0), (3, 1, 0)),
-            Capability::OathChallengeResponse => return self.firmware_range((3, 1, 0), (3, 1, 0)),
+            Capability::OathSerial
+            | Capability::AdminKeymap
+            | Capability::OathChallengeResponse => {
+                return self.firmware_range((3, 1, 0), (3, 1, 0))
+            }
             Capability::OpenPgp => return self.firmware_range((1, 3, 0), (3, 1, 0)),
             Capability::OpenPgpWrappedData => return self.firmware_range((2, 0, 0), (3, 1, 0)),
             Capability::OpenPgpAlgorithmInformation | Capability::OpenPgpPublicKeyLengthFix => {
@@ -637,7 +705,9 @@ impl DeviceProfile {
             | Capability::OpenPgpWrappedAlgorithmInformation
             | Capability::OpenPgpShortDigest => return self.firmware_range((3, 1, 0), (3, 1, 0)),
             Capability::Admin => return self.firmware_range((1, 3, 0), (3, 1, 0)),
-            Capability::AdminNdefWebUsb => return self.firmware_range((1, 5, 2), (3, 1, 0)),
+            Capability::AdminNdef | Capability::AdminWebUsb | Capability::AdminNdefWebUsb => {
+                return self.firmware_range((1, 5, 2), (3, 1, 0))
+            }
             Capability::AdminKeyboard => return self.firmware_range((1, 3, 0), (2, 0, 1)),
             Capability::AdminKeyboardReturn => return self.firmware_range((1, 6, 2), (2, 0, 1)),
             Capability::AdminLegacyPivExtensions => {
@@ -646,7 +716,9 @@ impl DeviceProfile {
             Capability::AdminLegacyOpenPgpTouch => {
                 return self.firmware_range((1, 3, 0), (1, 3, 0))
             }
-            Capability::AdminCtapPassReset
+            Capability::AdminCtapReset
+            | Capability::AdminPassReset
+            | Capability::AdminCtapPassReset
             | Capability::AdminNfc
             | Capability::AdminSm2
             | Capability::AdminPassConfig => return self.firmware_range((3, 0, 0), (3, 1, 0)),
