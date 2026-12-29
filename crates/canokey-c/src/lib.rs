@@ -975,8 +975,8 @@ pub unsafe extern "C" fn cnk_profile_piv_support(profile: *const CnkProfile, out
     })
 }
 /// Resolve an observed PIV wire identifier to a CNK_ALGORITHM_* semantic code.
-/// This consults the immutable profile's configuration and legacy IDs; it does
-/// not authorize key use. Factories still enforce capability and input policy.
+/// Valid disabled 4.0.x maps can identify existing keys. For operation support
+/// use [`cnk_profile_piv_require_algorithm`]. Factories enforce their own policy.
 /// Unknown/out-of-range IDs return CNK_INVALID_ARGUMENT and leave out unchanged.
 /// # Safety
 /// profile must be live/readable with no concurrent mutation or free. out must

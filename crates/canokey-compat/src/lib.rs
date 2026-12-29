@@ -382,9 +382,30 @@ impl Algorithm {
         )
     }
 }
-const PIV_EXTENDED_MAP_LEN: usize = 16;
+// EE configuration order after the enable byte. The seven-byte layout
+// omits P-521, and only a complete 4.0 map defines the last six fields.
+const PIV_EXTENSIONS: [Algorithm; 15] = [
+    Algorithm::Ed25519,
+    Algorithm::Rsa3072,
+    Algorithm::Rsa4096,
+    Algorithm::X25519,
+    Algorithm::Secp256k1,
+    Algorithm::EccP521,
+    Algorithm::Sm2,
+    Algorithm::MlDsa65,
+    Algorithm::MlKem768,
+    Algorithm::MlDsa44,
+    Algorithm::MlKem512,
+    Algorithm::Ed448,
+    Algorithm::X448,
+    Algorithm::MlDsa87,
+    Algorithm::MlKem1024,
+];
+const PIV_3_1_ID_COUNT: usize = 9;
+const PIV_EXTENDED_MAP_LEN: usize = 1 + PIV_EXTENSIONS.len();
+
 /// Owned observed extension-ID mapping, preserving the original bytes.
-/// Missing extension fields stay absent; a disabled mapping exposes no wire IDs.
+/// Missing extension fields stay absent; a disabled mapping exposes no command IDs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AlgorithmConfig {
     enabled: bool,
@@ -397,7 +418,8 @@ impl AlgorithmConfig {
     /// Seven bytes use the legacy layout. The ten-byte map adds P-521,
     /// ML-DSA-65 and ML-KEM-768. The sixteen-byte map appends ML-DSA-44,
     /// ML-KEM-512, Ed448, X448, ML-DSA-87 and ML-KEM-1024.
-    /// Disabled maps retain their raw bytes without interpreting their IDs.
+    /// Disabled maps retain their raw bytes. Only [`DeviceProfile::algorithm_from_wire_id`]
+    /// can use a valid disabled map to identify existing keys on 4.0.x.
     /// Bytes beyond the understood fields are preserved by [`Self::raw`].
     ///
     /// # Errors
@@ -407,50 +429,37 @@ impl AlgorithmConfig {
         if data.len() < 7 || data[0] > 1 {
             return Err(Error::new(ErrorKind::InvalidResponse));
         }
-        let mut algorithms = vec![
-            Algorithm::Ed25519,
-            Algorithm::Rsa3072,
-            Algorithm::Rsa4096,
-            Algorithm::X25519,
-            Algorithm::Secp256k1,
-        ];
-        if data.len() >= 8 {
-            algorithms.push(Algorithm::EccP521);
-        }
-        algorithms.push(Algorithm::Sm2);
-        if data.len() >= 9 {
-            algorithms.push(Algorithm::MlDsa65);
-        }
-        if data.len() >= 10 {
-            algorithms.push(Algorithm::MlKem768);
-        }
-        let extended = data.len() >= PIV_EXTENDED_MAP_LEN;
-        if extended {
-            algorithms.extend([
-                Algorithm::MlDsa44,
-                Algorithm::MlKem512,
-                Algorithm::Ed448,
-                Algorithm::X448,
-                Algorithm::MlDsa87,
-                Algorithm::MlKem1024,
-            ]);
-        }
         let enabled = data[0] == 1;
         let mut ids = BTreeMap::new();
-        if enabled {
-            for (alg, id) in algorithms.into_iter().zip(data[1..].iter().copied()) {
+        let extended = data.len() >= PIV_EXTENDED_MAP_LEN;
+        if enabled || data.len() == PIV_EXTENDED_MAP_LEN {
+            let algorithms = PIV_EXTENSIONS
+                .into_iter()
+                .take(if extended {
+                    PIV_EXTENSIONS.len()
+                } else {
+                    PIV_3_1_ID_COUNT
+                })
+                .filter(|a| data.len() != 7 || *a != Algorithm::EccP521);
+            for (algorithm, &id) in algorithms.zip(&data[1..]) {
                 let reserved = if extended {
-                    [0x03, 0x0a, 0xff].contains(&id)
+                    matches!(id, 0x03 | 0x0a | 0xff)
                 } else {
                     id == 0x06
                 };
-                if [0, 0x07, 0x11, 0x14].contains(&id)
+                if matches!(id, 0 | 0x07 | 0x11 | 0x14)
                     || reserved
                     || ids.values().any(|old| *old == id)
                 {
-                    return Err(Error::new(ErrorKind::InvalidResponse));
+                    if enabled {
+                        return Err(Error::new(ErrorKind::InvalidResponse));
+                    }
+                    // Keep malformed disabled observations opaque. A partial
+                    // reverse map could identify a different stored key.
+                    ids.clear();
+                    break;
                 }
-                ids.insert(alg, id);
+                ids.insert(algorithm, id);
             }
         }
         Ok(Self {
@@ -465,7 +474,15 @@ impl AlgorithmConfig {
     }
     /// Return an observed ID only when extensions are enabled and the field exists.
     pub fn wire_id(&self, algorithm: Algorithm) -> Option<u8> {
+        if !self.enabled {
+            return None;
+        }
         self.ids.get(&algorithm).copied()
+    }
+    // Both metadata decoding and EE writes require the entire validated map.
+    fn complete_4_0_map(&self) -> Option<&BTreeMap<Algorithm, u8>> {
+        (self.raw.len() == PIV_EXTENDED_MAP_LEN && self.ids.len() == PIV_EXTENSIONS.len())
+            .then_some(&self.ids)
     }
     /// Borrow the complete original configuration, including unrecognized trailing bytes.
     pub fn raw(&self) -> &[u8] {
@@ -940,18 +957,18 @@ impl DeviceProfile {
         self.is_4_0_series()
     }
     fn extension_wire_id(&self, algorithm: Algorithm) -> Option<u8> {
-        if algorithm.introduced_in_4_0() && !self.is_4_0_series() {
-            return None;
-        }
         let config = self.config.as_ref()?;
-        if self.is_4_0_series() && config.raw().len() < PIV_EXTENDED_MAP_LEN {
+        if self.is_4_0_series() {
+            config.complete_4_0_map()?;
+            return config.wire_id(algorithm);
+        }
+        if algorithm.introduced_in_4_0() {
             return None;
         }
         let id = config.wire_id(algorithm)?;
         // 3.1 introduces AES management (0A) and randomized Ed25519 (FF).
         // Preserve the observation, but never use a colliding ID for another mode.
-        if (self.is_4_0_series() && id == 0x03)
-            || (!self.is_4_0_series() && id == 0x06)
+        if id == 0x06
             || (self
                 .info
                 .firmware
@@ -967,8 +984,9 @@ impl DeviceProfile {
     /// reserved AES-management/randomized-signing IDs never resolve as extensions,
     /// even if malformed configuration observations assign them. Raw bytes remain
     /// available through algorithm_config; older layouts retain their own IDs.
-    /// On 4.0.x, configurable IDs require a complete observed map. ID 03 is
-    /// reserved and 06 can be assigned to an extension.
+    /// On 4.0.x, configurable command IDs require an enabled 16-byte map.
+    /// ID 03 is reserved and 06 can be assigned to an extension. To identify
+    /// stored keys, use [`Self::algorithm_from_wire_id`].
     pub fn algorithm_wire_id(&self, algorithm: Algorithm) -> Option<u8> {
         match algorithm {
             Algorithm::Rsa1024 => (!self.is_4_0_series()).then_some(0x06),
@@ -995,31 +1013,29 @@ impl DeviceProfile {
         }
     }
     /// Resolve an observed asymmetric algorithm byte without authorizing key use.
-    /// Configurable IDs follow this profile; unknown IDs remain absent.
+    /// On 4.0.x a complete, valid map identifies existing keys even when disabled.
+    /// Unknown IDs remain absent. Use [`Self::key_algorithm_support`] for operations.
     pub fn algorithm_from_wire_id(&self, id: u8) -> Option<Algorithm> {
-        [
-            Algorithm::Rsa1024,
-            Algorithm::Rsa2048,
-            Algorithm::Rsa3072,
-            Algorithm::Rsa4096,
-            Algorithm::EccP256,
-            Algorithm::EccP384,
-            Algorithm::EccP521,
-            Algorithm::Secp256k1,
-            Algorithm::Sm2,
-            Algorithm::Ed25519,
-            Algorithm::X25519,
-            Algorithm::MlDsa65,
-            Algorithm::MlKem768,
-            Algorithm::MlDsa44,
-            Algorithm::MlKem512,
-            Algorithm::MlDsa87,
-            Algorithm::MlKem1024,
-            Algorithm::Ed448,
-            Algorithm::X448,
-        ]
-        .into_iter()
-        .find(|a| self.algorithm_wire_id(*a) == Some(id))
+        match id {
+            0x07 => return Some(Algorithm::Rsa2048),
+            0x11 => return Some(Algorithm::EccP256),
+            0x14 => return Some(Algorithm::EccP384),
+            0x06 if !self.is_4_0_series() => return Some(Algorithm::Rsa1024),
+            _ => {}
+        }
+        if self.is_4_0_series() {
+            // Firmware reports the configured ID for stored keys independently
+            // of the switch used to dispatch commands. Never guess default IDs.
+            return self
+                .config
+                .as_ref()?
+                .complete_4_0_map()?
+                .iter()
+                .find_map(|(&algorithm, &wire)| (wire == id).then_some(algorithm));
+        }
+        PIV_EXTENSIONS
+            .into_iter()
+            .find(|a| self.algorithm_wire_id(*a) == Some(id))
     }
     /// Whether a slot reference is implemented in the inspected firmware range.
     /// Primary slots are available from 1.3; 82/83 from 2.0; 84..95 from 3.1.
@@ -1061,18 +1077,16 @@ impl DeviceProfile {
     pub fn validate_algorithm_config_write(&self, config: &AlgorithmConfig) -> Result<(), Error> {
         self.capability(Capability::AlgorithmConfigWrite)
             .require()?;
-        let modern = self.is_4_0_series();
-        let data = config.raw();
-        let ids = &data[1..];
-        let expected_len = if modern { PIV_EXTENDED_MAP_LEN } else { 10 };
-        let reserved_id = if modern { 0x03 } else { 0x06 };
-        if data.len() != expected_len
-            || ((modern || config.enabled())
-                && ids.iter().enumerate().any(|(index, id)| {
-                    [0, reserved_id, 0x07, 0x0a, 0x11, 0x14, 0xff].contains(id)
-                        || ids[..index].contains(id)
-                }))
-        {
+        let ids = &config.raw()[1..];
+        let valid = if self.is_4_0_series() {
+            config.complete_4_0_map().is_some()
+        } else {
+            // Parsing already checked enabled legacy IDs for duplicates and
+            // collisions. 3.1 also reserves AES management and randomized EdDSA.
+            ids.len() == PIV_3_1_ID_COUNT
+                && (!config.enabled() || !ids.iter().any(|id| matches!(id, 0x0a | 0xff)))
+        };
+        if !valid {
             return Err(Error::new(ErrorKind::InvalidArgument));
         }
         Ok(())
@@ -1144,8 +1158,7 @@ impl DeviceProfile {
                         }
                         Some(config) if !config.enabled() => Support::Unsupported,
                         Some(config)
-                            if self.is_4_0_series()
-                                && config.raw().len() < PIV_EXTENDED_MAP_LEN =>
+                            if self.is_4_0_series() && config.complete_4_0_map().is_none() =>
                         {
                             Support::Unknown
                         }

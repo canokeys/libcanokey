@@ -348,7 +348,8 @@ cnk_status_t cnk_profile_with_available_features(const cnk_profile_t *,uint8_t m
 /* Use bytes 3 and 5 from modern Admin READ CONFIG on this connection. */
 cnk_status_t cnk_profile_with_applet_configuration(const cnk_profile_t *,uint8_t ndef_enabled,uint8_t features,cnk_profile_t **out,cnk_error_v1 *);
 cnk_status_t cnk_profile_piv_support(const cnk_profile_t *,uint32_t *);
-/* Resolution reports the profile's observed mapping, not authorization. */
+/* Resolve stored key IDs, including valid disabled 4.0.x mappings.
+ * Check operation support separately with cnk_profile_piv_require_algorithm. */
 cnk_status_t cnk_profile_piv_algorithm_from_wire(const cnk_profile_t *,uint32_t,uint32_t *);
 cnk_status_t cnk_profile_piv_require_algorithm(const cnk_profile_t *,uint32_t,cnk_error_v1 *);
 cnk_status_t cnk_operation_cancel(cnk_operation_t *);

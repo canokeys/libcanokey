@@ -97,8 +97,8 @@ pub struct MetadataFields {
     pub retries: Option<(u8, u8)>,
     /// Raw public-key TLV value, without the metadata 04 wrapper.
     pub public_key_tlv: Option<SecretBytes>,
-    /// Decoded public key when an algorithm is known. Unknown algorithm encodings
-    /// remain available in public_key_tlv and raw.
+    /// Decoded public key when an algorithm is known, including through a valid
+    /// disabled 4.0.x map. Unknown encodings remain in `public_key_tlv` and `raw`.
     pub public_key: Option<PublicKey>,
     /// Fields outside the understood metadata schema, in source order.
     pub unknown_fields: Vec<MetadataField>,
@@ -327,8 +327,9 @@ pub(crate) fn prepare_get_metadata(
 /// Read observed algorithm extension IDs under one SELECT, with optional explicit
 /// management access for firmware that protects this read. The returned config
 /// does not mutate the source profile; callers decide how to refresh observations.
-/// Unknown/proven-unsupported probe capability fails before SELECT; malformed IDs
-/// return InvalidResponse. No authentication is inferred or attempted implicitly.
+/// Unknown or unsupported probe capability fails before SELECT. Malformed
+/// enabled IDs return InvalidResponse. Malformed disabled maps retain their
+/// raw bytes without resolving extensions. No authentication is inferred.
 ///
 /// On 3.0.x firmware ([`Capability::PivProtectedAlgorithmConfigRead`]) the INS EE
 /// read itself sits behind management-key GENERAL AUTHENTICATE, so [`Access::None`]

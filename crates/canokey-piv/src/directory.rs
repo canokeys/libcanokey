@@ -26,7 +26,8 @@ pub struct DirectoryEntry {
     /// Raw algorithm, origin, PIN policy and touch policy, in wire order.
     /// Meaningful as key fields only when has_key is true.
     pub key_fields: [u8; 4],
-    /// Algorithm resolved from the profile when a key is present and ID is known.
+    /// Stored key algorithm, including IDs from a valid disabled 4.0.x map.
+    /// Check [`DeviceProfile::key_algorithm_support`] separately before use.
     pub algorithm: Option<Algorithm>,
     /// Entry inconsistencies, without dropping the entry or inventing defaults.
     pub issues: Vec<DirectoryIssue>,

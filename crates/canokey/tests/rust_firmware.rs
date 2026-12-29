@@ -205,3 +205,32 @@ fn firmware_4_0_requires_the_observed_map_to_decode_configurable_ids() {
         );
     }
 }
+
+#[test]
+fn disabled_maps_only_identify_existing_keys_with_valid_4_0_evidence() {
+    let mut map = MAP_4_0;
+    map[0] = 0;
+    let mut legacy = MAP_3_1;
+    legacy[0] = 0;
+    for profile in [
+        profile_with_map("3.1.2", &legacy),
+        profile_with_map("3.1.2", &map),
+        profile_with_map("4.1.0", &map),
+        profile_with_map("4.0.0", &map[..15]),
+        profile_with_map("4.0.0", &[&map[..], &[0xab]].concat()),
+    ] {
+        assert_eq!(profile.algorithm_from_wire_id(0xe0), None);
+    }
+    for invalid in [0, 3, 7, 0x0a, 0x11, 0x14, 0xff, map[12]] {
+        map[15] = invalid;
+        let profile = profile_with_map("4.0.0", &map);
+        // A conflict anywhere invalidates the entire extension map.
+        assert_eq!(profile.algorithm_from_wire_id(0xe0), None);
+        assert_eq!(profile.algorithm_from_wire_id(0xe8), None);
+        assert_eq!(
+            profile.algorithm_from_wire_id(0x11),
+            Some(Algorithm::EccP256)
+        );
+        assert_eq!(profile.algorithm_config().unwrap().raw(), map);
+    }
+}

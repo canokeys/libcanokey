@@ -157,10 +157,18 @@ E3 for ML-KEM-768. The 4.0.x map contains sixteen bytes in this order: enable,
 Ed25519, RSA-3072, RSA-4096, X25519, secp256k1, P-521, SM2, ML-DSA-65,
 ML-KEM-768, ML-DSA-44, ML-KEM-512, Ed448, X448, ML-DSA-87 and ML-KEM-1024.
 Its defaults are `01 E0 05 16 E1 53 15 54 E3 E6 E2 E5 E8 E9 E4 E7`.
-Operations use observed enabled IDs. Firmware 4.0.x requires a complete observed
-map to resolve configurable IDs, including in metadata. EE writes require the
-full series-specific map. The 4.0.x write validates IDs even when disabled.
-The 4.0.x map reserves 03 and permits 06 for an extension.
+On 4.0.x, `DeviceProfile::algorithm_from_wire_id` identifies existing keys
+using a valid 16-byte map even with extensions disabled. Both GET METADATA
+and the metadata directory use this lookup. Missing, incomplete or invalid
+maps cannot supply extension IDs. Unknown IDs remain in the raw fields.
+The 4.0.x map requires distinct IDs, excludes 00, 03, 07, 0A, 11, 14 and FF,
+and permits 06. EE writes require the full series-specific map, including
+valid IDs for disabled 4.0.x maps.
+
+`AlgorithmConfig::wire_id` and `DeviceProfile::algorithm_wire_id` hide disabled
+extensions. Use `key_algorithm_support` to check operation support. Generation,
+import and private-key operations still require enabled IDs on 4.0.x.
+Historical firmware retains its original resolution rules.
 4.0.x PIV commands use short APDUs, with chaining for permitted long inputs.
 
 After an acknowledged
@@ -814,7 +822,8 @@ authentication and dependent operations. If you share a profile across threads,
 keep it live through factory construction. Each operation owns the profile data
 and input descriptors it needs. Errors use caller-owned structs and results use
 size queries and copies. Use `cnk_profile_piv_algorithm_from_wire` to convert a
-wire ID to a C algorithm constant.
+wire ID to a C algorithm constant, including stored keys with disabled
+4.0.x extensions.
 `cnk_profile_piv_require_algorithm` checks observed PIV and semantic key support
 locally, preserving Unsupported versus Unknown errors without authenticating or
 retaining state. Factories still revalidate their complete operation policy.

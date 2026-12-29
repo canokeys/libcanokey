@@ -87,8 +87,11 @@ results. Certificate trust and validity checks belong to the application.
 | X448 | PIV, OpenPGP | Select X448 for key agreement |
 | ES384 | FIDO2 | Use COSE `-35` when listed by `getInfo` |
 
-PIV uses the enabled IDs reported by the device. The existing ML-DSA-65
-signing and ML-KEM-768 decapsulation calls select the matching APDUs on
+PIV operations using extension algorithms require enabled IDs. On 4.0.x,
+metadata and directory reads can identify stored keys from a valid 16-byte
+map even when extensions are disabled. Standard PIV IDs remain available.
+
+ML-DSA-65 signing and ML-KEM-768 decapsulation select the matching APDUs on
 3.1.x and 4.0.x. ML-KEM ciphertext lengths are 768, 1088 and 1568 bytes
 respectively, and every set returns a 32-byte shared secret.
 [Firmware compatibility](docs/design/api-design.md#profiles-and-probing)

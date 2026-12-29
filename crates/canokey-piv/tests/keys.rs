@@ -95,6 +95,108 @@ fn metadata_keys_decode_spki_and_preserve_unknown_algorithms() {
     }
 }
 #[test]
+fn disabled_4_0_extensions_identify_stored_keys_without_authorizing_use() {
+    use canokey_compat::{
+        AlgorithmConfig, DeviceObservations, DeviceProfile, PivApplicationVersion, Support,
+    };
+
+    let mut config = profile_4_0().algorithm_config().unwrap().raw().to_vec();
+    config[0] = 0;
+    // Reassign Ed448 to 06 (legacy RSA-1024). Its former ID must stay unknown.
+    config[12] = 0x06;
+    let mut observed = DeviceObservations::new(b"4.0.0".to_vec());
+    observed.piv_version = Some(PivApplicationVersion([5, 7, 0]));
+    observed.algorithm_config = Some(AlgorithmConfig::parse(&config).unwrap());
+    let profile = DeviceProfile::from_observations(observed).unwrap();
+    let mut directory =
+        read_metadata_directory(&profile, Access::None, Default::default()).unwrap();
+    selected(&mut directory);
+    let response =
+        hex("010101021e9a01060102019c03e40203019d01e90102019e01e70102018201e80102019000");
+    directory.advance(&response).unwrap();
+    let entries = directory.result().unwrap().entries().unwrap();
+    assert_eq!(
+        entries.iter().map(|e| e.algorithm).collect::<Vec<_>>(),
+        [
+            Some(Algorithm::Ed448),
+            Some(Algorithm::MlDsa87),
+            Some(Algorithm::X448),
+            Some(Algorithm::MlKem1024),
+            None
+        ]
+    );
+    assert_eq!(entries[4].key_fields[0], 0xe8);
+    for algorithm in entries.iter().filter_map(|e| e.algorithm) {
+        assert_eq!(profile.algorithm_config().unwrap().wire_id(algorithm), None);
+        assert_eq!(profile.algorithm_wire_id(algorithm), None);
+        assert_eq!(
+            profile.key_algorithm_support(algorithm).support,
+            Support::Unsupported
+        );
+    }
+
+    for id in [0x06, 0xe8] {
+        let mut metadata = get_metadata(
+            &profile,
+            MetadataReference::Key(Slot::Authentication),
+            Access::None,
+            Default::default(),
+        )
+        .unwrap();
+        selected(&mut metadata);
+        let public = vec![0x55; 57];
+        let mut data = vec![1, 1, id, 2, 2, 2, 1, 3, 1, 1];
+        data.extend(tlv(&[4], &tlv(&[0x86], &public)));
+        data.extend([0x90, 0]);
+        metadata.advance(&data).unwrap();
+        let fields = metadata.result().unwrap().fields();
+        assert_eq!(fields.algorithm_id, Some(id));
+        assert_eq!(
+            fields.public_key,
+            (id == 0x06).then_some(PublicKey::Raw {
+                algorithm: Algorithm::Ed448,
+                bytes: public
+            })
+        );
+        assert_eq!(fields.raw.as_bytes(), &data[..data.len() - 2]);
+    }
+
+    let options = OperationOptions::default();
+    let params = KeyParameters::new(Slot::Signature, Algorithm::MlDsa87);
+    for error in [
+        generate_key(&profile, params, access(), options).unwrap_err(),
+        import_key(
+            &profile,
+            params,
+            PrivateKeyMaterial::mldsa87_seed(&[1; 32]).unwrap(),
+            access(),
+            options,
+        )
+        .unwrap_err(),
+        sign(
+            &profile,
+            Slot::Authentication,
+            Algorithm::Ed448,
+            SignInput::Message(SecretBytes::new(vec![1])),
+            Access::Existing,
+            options,
+        )
+        .unwrap_err(),
+        derive(
+            &profile,
+            Slot::KeyManagement,
+            Algorithm::X448,
+            vec![1; 56],
+            Access::Existing,
+            options,
+        )
+        .unwrap_err(),
+    ] {
+        assert_eq!(error.kind, ErrorKind::UnsupportedFeature);
+    }
+}
+
+#[test]
 fn metadata_legacy_status_and_slot_gates_are_narrow() {
     let reference = MetadataReference::Key(Slot::Authentication);
     for version in ["2.0.0", "3.0.3"] {
