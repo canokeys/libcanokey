@@ -62,16 +62,11 @@ A four-byte serial already observed by a bootstrap conversation may be supplied 
 `ProbeOptions::observed_serial`; the probe records it and skips its own serial
 read, avoiding a duplicate read at connection establishment.
 
-Capabilities distinguish Supported, Unsupported and Unknown; evidence distinguishes
-Observed, HardwareMatrix, FirmwareMatrix and LatestKnownFallback. Hardware and
-firmware rules live in compat.
-Observed IDs override fallback names; 3.1+ IDs colliding with AES management (0A)
-or randomized Ed25519 (FF) remain raw observations and cannot authorize extension
-operations. Writes require evidenced mappings. An explicit compatibility option
-for classic signing and RSA decryption is described below. Required failures and
-malformed responses propagate. Only
-recognized optional unsupported statuses downgrade; authentication-required discovery
-remains unknown with a warning. Unknown firmware text stays observable.
+Check `CapabilityStatus::support` for `Supported`, `Unsupported` or `Unknown`.
+Its evidence distinguishes device observations, hardware and firmware rules,
+and fallback behavior. Only recognized unsupported statuses for optional
+commands downgrade a probe. Protected discovery leaves support unknown with
+a warning. Required command failures and malformed responses propagate.
 
 Probe changes applets and must not interrupt authentication. Reconnect requires a
 new profile. Configuration changes or uncertain writes invalidate relevant profile
@@ -91,9 +86,7 @@ The existing Admin model read (`00 31 01 00 00`) supplies `DeviceProfile::kind()
 The parser matches the complete name, optionally prefixed by `CanoKey `, and
 retains the original text in `info().model()`. Missing, historical and other
 names yield `DeviceKind::Unknown`. Serial numbers, reader names and card links
-never identify a model. No additional discovery APDU is sent. The extensible
-family and hardware types leave room for future product identifiers and
-capability descriptors. Current enum values have no wire meaning.
+never identify a model. The enum values have no wire meaning.
 
 | Hardware or operation | Dev | Canary | Nano | Air |
 | --- | --- | --- | --- | --- |
@@ -139,14 +132,6 @@ The 3.1.x and 4.0.x release series preserve authorization on repeated PIV SELECT
 Use explicit authentication or a caller-owned selected transaction. Historical
 final APDUs carry short Le.
 
-Firmware sources for these compatibility rules and map layouts are available
-in the firmware catalog and applet references.
-[USB/IP firmware catalog](https://github.com/canokeys/canokey-usbip/blob/6fdf8e86e4af91906abec310e942eb99c2f439a6/compat/config/firmwares.yaml)
-· [3.1.x PIV transcripts](https://github.com/canokeys/canokey-core/blob/9b1f97246c9d31d3b171db2470c7234f061f130f/test/test_piv.c)
-· [4.0.x PIV](https://github.com/canokeys/canokey-core/blob/026d0cdcba291679a5b6a251a465ff8fe6c60a63/docs/applets/piv.md)
-· [4.0.x FIDO](https://github.com/canokeys/canokey-core/blob/026d0cdcba291679a5b6a251a465ff8fe6c60a63/docs/applets/ctap.md)
-· [4.0.x OpenPGP](https://github.com/canokeys/canokey-core/blob/026d0cdcba291679a5b6a251a465ff8fe6c60a63/docs/applets/openpgp.md)
-
 PIV EE configuration reads start at 3.0. On 3.0.x an unauthenticated read
 fails with `SecurityStatusNotSatisfied` at construction. Supply `Management`,
 `PinAndManagement` or a caller-authenticated `Existing` transaction.
@@ -168,11 +153,9 @@ valid IDs for disabled 4.0.x maps.
 `AlgorithmConfig::wire_id` and `DeviceProfile::algorithm_wire_id` hide disabled
 extensions. Use `key_algorithm_support` to check operation support. Generation,
 import and private-key operations still require enabled IDs on 4.0.x.
-Historical firmware retains its original resolution rules.
 4.0.x PIV commands use short APDUs, with chaining for permitted long inputs.
 
-After an acknowledged
-2.x Admin 40/07 write, callers may create a new immutable snapshot using
+After an acknowledged 2.x Admin 40/07 write, callers may create a new immutable snapshot using
 `with_legacy_piv_extensions(bool)` (C: `cnk_profile_with_legacy_piv_extensions`).
 This records caller-confirmed enablement and uses firmware-fixed IDs; it never
 fabricates an `AlgorithmConfig` response. Absent enablement remains Unknown and
@@ -532,10 +515,8 @@ Debug.
 
 ## CTAP
 
-The CTAP crate implements the ISO 7816 transport envelope of CTAP/FIDO2 and,
-on top of it, a typed CTAP2 client layer; WebAuthn ceremonies remain
-host-side. At the envelope level the caller supplies the complete raw CTAP
-message (first byte the CTAP command) and interprets the returned payload.
+### Selection and transport
+
 Use `ctap::for_profile(&profile, || ctap::get_info(Default::default()))?`
 to check WebAuthn access before construction and apply the profile's link.
 For standalone operations without a profile, call `.with_medium(link)?`
@@ -552,189 +533,80 @@ state machine and the operation's normal exchange budget.
 Both selectors use `00 A4 04 00 08 <AID>` without Le. The USB management
 AID is required on direct USB from 3.1.2. Selection completes before the
 first command. No later error can cause reselection or replay.
-This follows [canokey-core PR #190](https://github.com/canokeys/canokey-core/pull/190).
-After successful selection the operation sends the message;
-`ctap::transceive_selected` sends the wrapped command without SELECT for a
-caller-owned selected context; `ctap::select_application` performs selection
-only. `ctap::command::{select, select_standard, msg}` are raw logical-command builders without
-status mapping for composition in other conversations.
+Use `ctap::transceive` for a raw CTAP message beginning with its command
+byte. `select_application` selects only. `transceive_selected` requires a
+caller-owned selected context and omits SELECT. The library wraps messages
+in `80 10 00 00`, chains long commands when extended APDUs are unavailable
+and handles 61xx with `80 C0 00 00`. CTAP commands never retry on 6Cxx.
 
-A CTAP message is wrapped as `80 10 00 00 <Lc> <message>` with no Le. Messages
-up to 255 bytes use short Lc; longer messages use the extended three-byte Lc
-when the caller's options permit extended encoding, otherwise command chaining
-with CLA bit 0x10. Responses arriving with 61xx are reassembled through GET
-RESPONSE `80 C0 00 00 <SW2>` (`Continuation::Iso7816 { cla: 0x80 }`) until a
-terminal status word; the firmware has no 6C wrong-Le correction path. A
-successful response is one CTAP status byte (0x00 CTAP1_ERR_SUCCESS) followed
-by the payload, concatenated across continuation fragments.
-`CtapResponse::status` exposes non-success CTAP codes raw rather than mapping
-them to transport errors. The payload is zeroized and redacted from Debug.
+A final SELECT failure of 6A82 maps to `UnsupportedDevice`. ISO 6985 maps to
+`ConditionsNotSatisfied` and 6D00 to `UnsupportedFeature`. The ISO status
+is available in `Error::status_word`. A successful ISO response must include
+a CTAP status byte. Raw exchanges expose it through `CtapResponse::status`.
+Typed operations classify CTAP failures in the command phase and retain the
+byte in `Error::application_status`. See [CTAP status codes](https://docs.rs/canokey-ctap/latest/canokey_ctap/status/).
 
-6A82 on the final SELECT maps to UnsupportedDevice, 6985 to ConditionsNotSatisfied and
-6D00 to UnsupportedFeature; other status words remain UnexpectedStatusWord with
-the raw value. A successful status word with an empty response body (no CTAP
-status byte) fails as InvalidResponse in the Parsing phase. An empty message
-fails construction with InvalidArgument before any I/O.
+### WebAuthn requests
 
-Use `ctap::ctap2` for `get_info`, `make_credential`, `get_assertion`,
-`get_next_assertion`, `reset` and `selection`. These operations perform their
-own FIDO selection. Hold the connection exclusively across an assertion
-sequence. Use the returned `AuthenticatorInfo`
-to choose supported options and algorithms. The raw getInfo map is also
-available. Firmware 4.0.x can advertise ES384, Ed448 and all three ML-DSA sets.
-Use CTAP2 on 4.0.x, where U2F commands return 6D00.
+Read `get_info` before choosing algorithms or options. Use `make_credential`
+for registration and `get_assertion` for authentication. Hold the connection
+exclusively until all `get_next_assertion` calls complete. The application
+constructs clientDataJSON, enforces origin and relying party policy, checks
+attestation trust and verifies assertion signatures. Unknown COSE algorithms
+retain their original CBOR maps.
 
-Every RP ID supplied to `make_credential`, `get_assertion`,
-`get_pin_token_with_permissions` or `set_min_pin_length` must contain 1–254
-UTF-8 bytes (`ctap::MAX_RP_ID_LEN`). Invalid lengths return `InvalidArgument`
-during construction. Credential management takes a fixed-size RP ID hash.
+| Input | Constructor checks | Error |
+| --- | --- | --- |
+| RP ID in `make_credential`, `get_assertion`, `get_pin_token_with_permissions` or `set_min_pin_length` | 1–254 UTF-8 bytes per supplied ID (`ctap::MAX_RP_ID_LEN`) | `InvalidArgument` |
+| Plaintext PIN, including both PINs on change | Valid UTF-8, at least four Unicode code points, at most 63 bytes, no NUL even at the end | `InvalidPin` |
+| `set_min_pin_length` | Minimum of 4–63 code points and at most four RP IDs | `InvalidArgument` |
 
-`cbor` implements the strict canonical CBOR CTAP2 authenticators speak:
-definite-length items only, shortest-form integers and lengths, no tags, at
-most 64 nesting levels, duplicate map keys rejected and no trailing bytes. The canonical
-encoder is security-relevant because pinUvAuthParam HMACs cover its exact
-output; byte-string contents are redacted from Debug. `cose` parses and
-encodes COSE public keys (ES256 -7/-9, ES384 -35, Ed25519 -8/-19, Ed448 -53, ML-DSA-44/65/87
--48/-49/-50 per RFC 9964, ECDH-ES+HKDF-256 -25 for key agreement), rejects
-maps carrying private-key labels and preserves unknown algorithms as their
-original CBOR map. `authdata` parses authenticatorData (flags UP/UV/BE/BS/
-AT/ED, attested credential data, extensions kept as raw CBOR) under explicit
-length bounds, with the BS flag implying BE.
+These checks run before I/O. Only the encoder adds PIN padding. The device
+enforces its stored minimum and rejects attempts to lower it.
 
-A non-success CTAP status byte is classified into a typed error kind in the
-Command phase: PIN_INVALID/PIN_POLICY_VIOLATION to InvalidPin,
-PIN_BLOCKED/PIN_AUTH_BLOCKED to PinBlocked, PIN_AUTH_INVALID to
-AuthenticationFailed, PIN_NOT_SET/PUAT_REQUIRED to
-SecurityStatusNotSatisfied, NO_CREDENTIALS/INVALID_CREDENTIAL to NotFound,
-UNSUPPORTED_ALGORITHM to UnsupportedAlgorithm, and further codes to
-ConditionsNotSatisfied, UnsupportedFeature, LimitExceeded or
-ProtocolViolation as their semantics dictate. Statuses without a specific
-kind, including the extension (0xE0..0xEF) and vendor (0xF0..0xFF) ranges,
-fall back to UnexpectedStatusWord. In every case the raw CTAP status byte is
-preserved in `Error::application_status`: for CTAP-level failures that field
-carries the CTAP status byte, while `Error::status_word` is reserved for
-ISO 7816 status words and stays unset. The convention is stated in the crate
-documentation and in `ctap::status`, whose
-`CtapErrorCode` types the full CTAP1/CTAP2 status table.
+### ClientPIN and authenticated operations
 
-`make_credential` and `get_assertion` accept the caller's parameters as
-owned values; the caller computes pinUvAuthParam with
-`PinToken::authenticate` and passes it as `PinUvAuth` (the CTAP2 widths are
-16 bytes under protocol v1 and 32 under v2; construction accepts either
-width for any protocol and a mismatch is rejected card-side); the library
-never authenticates implicitly.
-Enterprise attestation is accepted as a parameter; the firmware may reject
-it. Attestation statements are retained as the raw decoded CBOR map: no
-certificate trust, identity or attestation policy is enforced. What remains host-side is
-WebAuthn ceremony logic: clientDataJSON construction, origin and rpId
-policy, attestation trust decisions and assertion signature verification.
+Enable `canokey/clientpin` on the facade. The standalone `canokey-ctap` crate
+enables this feature by default.
 
-With the `clientpin` feature (default on canokey-ctap, opt-in via
-`canokey/clientpin` on the facade), `ctap::pin` implements ClientPIN
-protocols 1 and 2: `get_key_agreement` takes a caller-supplied 32-byte
-ephemeral P-256 scalar and validates the authenticator's peer key as a P-256
-ECDH-ES+HKDF-256 COSE key; `get_pin_retries`; `set_pin`/`change_pin` with
-the 64-byte zero-padded PIN encoding, `get_pin_token` (legacy subcommand 0x05,
-which CanoKey restricts to makeCredential/getAssertion permissions) and
-`get_pin_token_with_permissions` (0x09 with a `Permissions` bitfield).
-All plaintext PIN inputs, including the old and new PIN on change, require
-valid UTF-8, at least four Unicode code points, at most 63 bytes and no NUL.
-Construction returns `InvalidPin` for violations. Only the encoder adds trailing
-zero padding.
+- Supply a fresh random 32-byte P-256 scalar to `get_key_agreement`. Protocol
+  v2 encryption also requires a fresh random 16-byte IV per call. Pass
+  `None` for the IV under v1. Protect all PINs, session keys and tokens.
+- Use `get_pin_retries`, `set_pin` and `change_pin` for PIN management.
+  `get_pin_token` grants only makeCredential and getAssertion permissions.
+  Use `get_pin_token_with_permissions` for other permissions or an RP binding.
+- For registration and assertions, pass `PinUvAuth` computed with
+  `PinToken::authenticate`. Match the protocol to the token. The parameter
+  is 16 bytes under v1 and 32 under v2. The authenticator checks the pairing.
+- `credmgmt::enumerate_rps` and `enumerate_credentials` handle GetNext
+  internally. No credentials on Begin yields an empty list. Credential
+  enumeration takes an RP ID hash. The optional CanoKey metadata-only mode
+  returns the algorithm ID instead of a public key.
+- `config` operations require `Permissions::AUTHENTICATOR_CONFIG` and persist
+  on the device. `toggle_always_uv` affects user verification.
+  `set_min_pin_length` can force a PIN change and invalidate tokens.
+  `enable_long_touch_for_reset_with_profile` checks for a sensor before
+  authentication and applies to authenticatorReset only. There is no undo.
+- `largeblob::read_array` and `write_array` handle fragmentation. Use
+  `read_chunk` to resume manually. Supply a serialized array of 17–4096
+  bytes including its 16-byte truncated SHA-256 integrity trailer.
+  Writes require `Permissions::LARGE_BLOB_WRITE` when a PIN is set.
+  The device verifies integrity before replacing the previous array.
+- To request hmac-secret support, set `MakeCredentialParams::hmac_secret`.
+  This declaration works without the feature. Encrypted exchanges require
+  `HmacSecretInput`, a key agreement session and one or two 32-byte salts.
+  They work without a configured PIN. For hmac-secret-mc, include the
+  declaration in the same request. For getAssertion, do not set `up: false`.
+  Missing requested output returns `InvalidResponse`.
 
-Protocol v1 derives the shared secret as SHA-256 of the ECDH X coordinate,
-encrypts under a zero IV and truncates pinUvAuthParam HMACs to 16 bytes;
-protocol v2 derives HKDF-SHA-256 HMAC/AES halves, encrypts under a fresh
-caller-supplied 16-byte IV and uses full 32-byte HMACs. The module never
-generates randomness: ephemeral scalars and v2 IVs are caller-supplied.
-PINs, shared secrets and pinUvAuthTokens are redacted from Debug and
-zeroized.
+### U2F on older firmware
 
-Also behind `clientpin`, `ctap::credmgmt` implements
-authenticatorCredentialManagement: `get_creds_metadata`, `enumerate_rps` and
-`enumerate_credentials` run their Begin/GetNext loops inside the operation,
-bounded by the authenticator-reported total and by the operation's exchange
-budget, with a 0x2E NO_CREDENTIALS status on Begin yielding an empty vector
-rather than an error; `delete_credential` and `update_user_information`
-complete the set. The CanoKey vendor metadata-only mode (subCommandParams
-key 0x80, returning the raw COSE algorithm identifier under response key
-0x80 instead of the public key) is caller opt-in; the legacy preview command
-0x41 is never emitted.
-
-Also behind `clientpin`, `ctap::config` implements authenticatorConfig (0x0D):
-`toggle_always_uv`, `set_min_pin_length` (subCommandParams keys 1
-newMinPINLength, 2 minPinLengthRPIDs, 3 forcePinChange, following the CTAP 2.1
-numbering) and `enable_long_touch_for_reset`. Every request carries
-pinUvAuthProtocol and pinUvAuthParam computed over
-`0xFF * 32 || 0x0D || subCommand || cbor(subCommandParams)` — the MAC input
-ends after the subcommand byte when no parameters are sent — with a
-pinUvAuthToken holding `Permissions::AUTHENTICATOR_CONFIG`; a successful
-response must have an empty payload. Construction requires a minimum PIN
-length in `4..=63` and at most four RP IDs. Out-of-range values return
-`InvalidArgument` before token authentication. The device enforces its
-currently configured minimum.
-All three subcommands are persistent configuration changes. Enabling alwaysUv
-requires user verification on CTAP2 and disables U2F registration and
-authentication on 3.1.x. Use `enable_long_touch_for_reset_with_profile` to
-reject hardware without physical touch before computing token authentication.
-The persistent long-touch setting applies to authenticatorReset only.
-Timing and NFC behavior vary by firmware. There is no undo subcommand.
-
-`ctap::largeblob` (also `clientpin`) implements authenticatorLargeBlobs
-(0x0C). `read_array` owns the fragmentation of the serialized large-blob
-array, requesting chunks of at most `DEFAULT_MAX_FRAGMENT_LENGTH` (1024)
-clamped so one fragment fits a single physical response under
-`max_response_bytes` (a 16-byte margin), accumulating at most
-`MAX_LARGE_BLOB_ARRAY_BYTES` (4096) bytes within the exchange budget;
-`read_chunk` is the single-shot read for callers implementing their own
-resume logic. `write_array` takes the complete serialized array (17..=4096
-bytes: the contents plus the caller-owned 16-byte truncated SHA-256 integrity
-trailer, whose construction stays the caller's responsibility), fragments it
-with `length` on the first fragment only and MACs each fragment over
-`0xFF * 32 || 0x0C00 || uint32LittleEndian(offset) || SHA-256(fragment)` with
-a token holding `Permissions::LARGE_BLOB_WRITE` (0x10); a device without a
-PIN needs no token (pass `None`, and the firmware ignores any keys 5/6).
-Firmware semantics: a fragment at a wrong offset fails with
-CTAP1_ERR_INVALID_SEQ (0x04), and the integrity trailer is verified at commit
-(mismatch 0x3D INTEGRITY_FAILURE), atomically replacing the previous array.
-The library transports the array verbatim; parsing its contents is the
-caller's.
-
-`ctap::u2f` (no feature gate) sends the raw CTAP1/U2F commands the FIDO2
-applet dispatches on plain CLA-00 APDUs: `register` (INS 0x01),
-`authenticate` (INS 0x02 with `CONTROL_ENFORCE_USER_PRESENCE_AND_SIGN` 0x03;
-`CONTROL_DONT_ENFORCE_USER_PRESENCE` 0x08 is exposed as a constant),
-`check_only` (INS 0x02 with `CONTROL_CHECK_ONLY` 0x07) and `version` (INS
-0x03, answering exactly `U2F_V2`). These are not `80 10`-wrapped CTAP
-messages and their responses carry no CTAP status byte, so status
-classification uses the ISO layer. `check_only` maps 6985 to `Ok(true)` by
-design (the one case where 6985 is not an error), an invalid handle or app-ID
-mismatch fails with 6A80 as an error rather than `Ok(false)`, and a success
-status fails as InvalidResponse. With alwaysUv enabled the firmware answers
-REGISTER and AUTHENTICATE with 6D00 (UnsupportedFeature); VERSION still
-answers on 3.1.x. The registration returns the original DER attestation
-certificate for the caller to validate.
-
-`ctap::hmacsecret` implements the hmac-secret extension. The makeCredential
-declaration (`MakeCredentialParams::hmac_secret`, a boolean both ways,
-reported by `MakeCredentialResponse::hmac_secret_supported`) is
-dependency-free and lives in `ctap2`. The encrypted salt exchange is prepared
-by `HmacSecretInput::new(&PinSession, HmacSecretSalts, iv)` behind
-`clientpin`, reusing the pin/UV protocol encapsulation: `saltEnc` encrypts
-one 32-byte salt or two concatenated salts (zero IV and same length under
-protocol v1; a caller-supplied fresh 16-byte IV, prefixed to the ciphertext,
-under v2) and `saltAuth` is the protocol HMAC over `saltEnc` (16 bytes under
-v1, 32 under v2). Key agreement is PIN-independent: the exchange does not
-require a PIN to be set on the device. GetAssertion
-(`GetAssertionParams::hmac_secret`) and the CanoKey vendor hmac-secret-mc
-makeCredential variant — which additionally requires the plain declaration in
-the same map, enforced before any I/O — report their decrypted 32/64-byte
-outputs as `GetAssertionResponse::hmac_secret` and
-`MakeCredentialResponse::hmac_secret_mc`, read from the authData ED
-extensions under the respective keys. A requested exchange whose output is
-missing from the response fails as InvalidResponse rather than a silent
-`None`. The firmware rejects combining the getAssertion exchange with
-`up: false`.
+`ctap::u2f` uses plain ISO APDUs without a CTAP status byte. `check_only`
+returns `Ok(true)` for 6985. Invalid handles and application mismatches
+return errors. Validate the DER attestation certificate returned by
+`register` in the application. On 3.1.x, alwaysUv disables registration
+and authentication but leaves VERSION available. On 4.0.x all U2F
+commands return 6D00. Use CTAP2.
 
 ## Batch
 
@@ -774,7 +646,7 @@ until take/drop and must not be logged.
 return separate `CNK_SUPPORT_*` and `CNK_EVIDENCE_*` codes.
 `cnk_profile_with_medium`, `cnk_profile_with_available_features` and
 `cnk_profile_with_applet_configuration` return independent handles. Release
-each with `cnk_profile_free`. Existing option and request layouts are unchanged.
+each with `cnk_profile_free`.
 
 Selected version/configuration probes do not invent a profile or authenticate.
 RNG checks the live PIV version before bounded generation and owns zeroizing

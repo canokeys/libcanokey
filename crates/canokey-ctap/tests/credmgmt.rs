@@ -1,11 +1,5 @@
 //! Golden transcript and failure-path tests for authenticatorCredentialManagement
 //! (0x0A), including the CanoKey metadata-only extension (key 0x80).
-//!
-//! All requests are authenticated with a fixed pinUvAuthToken (plaintext
-//! 0x10..=0x2F, minted through the clientPIN fixtures shared with
-//! `client_pin.rs`), so every pinUvAuthParam is deterministic. The expected
-//! HMAC-SHA-256 values (protocol V1, truncated to 16 bytes) were computed
-//! with an independent implementation (Python stdlib `hmac`) on 2026-09-16.
 #![cfg(feature = "clientpin")]
 
 mod support;

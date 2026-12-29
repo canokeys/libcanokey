@@ -1,11 +1,5 @@
 //! Golden transcript and failure-path tests for the ClientPIN protocol
 //! (authenticatorClientPIN, 0x06) for pin/UV auth protocols 1 and 2.
-//!
-//! All crypto vectors are self-generated on 2026-09-16 from the fixed
-//! fixtures below (ephemeral scalar 0x01..=0x20, peer scalar 0xA0..=0xBF,
-//! PINs "1234"/"654321", V2 IV 0F..00) and cross-checked against an
-//! independent implementation (Python `cryptography`: P-256 ECDH,
-//! HKDF-SHA-256, AES-256-CBC; stdlib HMAC-SHA-256) on the same date.
 #![cfg(feature = "clientpin")]
 
 mod support;

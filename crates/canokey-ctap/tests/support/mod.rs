@@ -1,11 +1,9 @@
 //! Shared fixtures for the canokey-ctap test suite: the FIDO2 SELECT
 //! transcript helpers and the deterministic ClientPIN fixture.
 //!
-//! The ClientPIN vectors are self-generated on 2026-09-16 from the fixed
-//! fixtures below (platform ephemeral scalar 0x01..=0x20, peer scalar
-//! 0xA0..=0xBF, PIN "1234", V2 IV 0x0F..=0x00) and cross-checked against an
-//! independent implementation (Python `cryptography`: P-256 ECDH,
-//! HKDF-SHA-256, AES-256-CBC; stdlib HMAC-SHA-256) on the same date.
+//! ClientPIN vectors use the fixed scalars and IV below. Python
+//! `cryptography` and `hmac` provided independent reference values.
+
 #[cfg(feature = "clientpin")]
 use canokey_ctap::{get_key_agreement, get_pin_token, PinSession, PinToken, PinUvAuthProtocol};
 #[cfg(feature = "clientpin")]

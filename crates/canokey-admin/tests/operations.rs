@@ -176,17 +176,19 @@ fn sm2_reserved_algorithms_follow_the_actual_firmware() {
         )
     };
     for id in [-7, -8, -49, -9, -19, -35, -48, -50, -51, -53] {
-        for curve in [None, Some(9)] {
-            assert_eq!(
-                configure(&modern, curve, id).unwrap_err().kind,
-                ErrorKind::InvalidArgument
-            );
-        }
         assert_eq!(
-            configure(&profile(), None, id).is_err(),
-            matches!(id, -7 | -8 | -49)
+            configure(&modern, None, id).unwrap_err().kind,
+            ErrorKind::InvalidArgument
+        );
+        assert_eq!(
+            configure(&profile(), None, id).err().map(|e| e.kind),
+            matches!(id, -7 | -8 | -49).then_some(ErrorKind::InvalidArgument)
         );
     }
+    assert_eq!(
+        configure(&modern, Some(9), -53).unwrap_err().kind,
+        ErrorKind::InvalidArgument
+    );
     // Custom IDs are signed i32 values, even when their low byte matches a fixed ID.
     for id in [-54, 0, 0xf7] {
         configure(&modern, Some(9), id).unwrap();

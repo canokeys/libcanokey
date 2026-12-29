@@ -1,13 +1,5 @@
 //! Golden transcript and failure-path tests for the hmac-secret extension
 //! (CTAP 2.x) and the CanoKey hmac-secret-mc makeCredential variant.
-//!
-//! All crypto vectors are self-generated on 2026-09-16 from the fixed
-//! fixtures below (the same platform ephemeral scalar 0x01..=0x20 and peer
-//! scalar 0xA0..=0xBF as tests/client_pin.rs, salts 0x30..=0x4F and
-//! 0x50..=0x6F, V2 IV 0x0F..0x00, device V2 output IV 0x20..=0x2F) and
-//! cross-checked against an independent implementation (Python
-//! `cryptography`: P-256 ECDH, HKDF-SHA-256, AES-256-CBC; stdlib
-//! HMAC-SHA-256) on the same date.
 
 use canokey_ctap::cose::CoseAlgorithm;
 #[cfg(feature = "clientpin")]

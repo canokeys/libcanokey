@@ -1,14 +1,4 @@
 //! Golden transcript and failure-path tests for authenticatorConfig (0x0D).
-//!
-//! All requests are authenticated with a fixed pinUvAuthToken (plaintext
-//! 0x10..=0x2F, minted through the clientPIN fixtures shared with
-//! `client_pin.rs`), so every pinUvAuthParam is deterministic. Per the CTAP
-//! 2.1 spec and the firmware's `cfg_pin_msg` construction, the MAC input is
-//! `0xFF * 32 || 0x0D || subCommand || cbor(subCommandParams)` — note the
-//! 0xFF header and command byte that credentialManagement does not have.
-//! The expected HMAC-SHA-256 values (protocol V1, truncated to 16 bytes)
-//! were computed with an independent implementation (Python stdlib `hmac`)
-//! on 2026-09-16.
 #![cfg(feature = "clientpin")]
 
 mod support;
@@ -80,33 +70,20 @@ fn set_min_pin_length_checks_policy_and_each_rp_in_utf8_bytes() {
             ErrorKind::InvalidArgument
         );
     }
-    assert!(request(4, vec!["a".repeat(254)]).is_ok());
+    assert!(request(4, vec!["a".repeat(254); 4]).is_ok());
     let boundary = "é".repeat(127);
     assert!(request(63, vec![boundary.clone()]).is_ok());
-    for invalid in [String::new(), "a".repeat(255), boundary + "x"] {
+    for ids in [
+        vec![String::new()],
+        vec!["a".repeat(255)],
+        vec!["example.org".into(), boundary + "x"],
+        vec!["example.org".into(); 5],
+    ] {
         assert_eq!(
-            request(4, vec!["example.org".into(), invalid])
-                .unwrap_err()
-                .kind,
+            request(4, ids).unwrap_err().kind,
             ErrorKind::InvalidArgument
         );
     }
-}
-
-#[test]
-fn set_min_pin_length_too_many_rp_ids_fails_before_io() {
-    let token = token_v1();
-    let rp_ids: Vec<String> = (0..5).map(|i| format!("rp{i}.example.com")).collect();
-    let error = set_min_pin_length(
-        &token,
-        PinUvAuthProtocol::V1,
-        8,
-        None,
-        rp_ids,
-        OperationOptions::default(),
-    )
-    .unwrap_err();
-    assert_eq!(error.kind, ErrorKind::InvalidArgument);
 }
 
 // -------------------------------------------------- enable_long_touch_for_reset

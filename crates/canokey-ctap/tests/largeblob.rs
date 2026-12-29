@@ -1,15 +1,6 @@
 //! Golden transcript and failure-path tests for authenticatorLargeBlobs
 //! (0x0C): fragmented reads, authenticated fragmented writes, and the
 //! firmware's status-code paths.
-//!
-//! Writes are authenticated with a fixed pinUvAuthToken (plaintext
-//! 0x10..=0x2F, minted through the clientPIN fixtures shared with
-//! `client_pin.rs`), so every pinUvAuthParam is deterministic. The expected
-//! HMAC-SHA-256 values (protocol V1, truncated to 16 bytes) were computed
-//! with an independent implementation (Python stdlib `hmac`) on 2026-09-16,
-//! over `0xFF * 32 || h'0C00' || uint32LittleEndian(offset) ||
-//! SHA-256(fragment)` — the 70-byte layout the CanoKey firmware verifies in
-//! `ctap_large_blobs`.
 #![cfg(feature = "clientpin")]
 
 mod support;

@@ -1,38 +1,16 @@
 //! authenticatorConfig (0x0D): persistent authenticator configuration,
 //! authenticated by a pinUvAuthToken.
 //!
-//! Each factory returns an [`Operation`] that sends the explicit SELECT of
-//! the FIDO2 application followed by one wrapped `0x0D` message. A
-//! non-success CTAP status byte is classified in the Command phase with the
-//! raw byte retained in `Error::application_status`; a successful response must have
-//! an empty payload (any payload is [`ErrorKind::InvalidResponse`]).
+//! Obtain a token with [`crate::pin::Permissions::AUTHENTICATOR_CONFIG`]
+//! through [`crate::pin::get_pin_token_with_permissions`]. The returned
+//! [`Operation`] selects FIDO2 and sends one authenticated command.
+//! A successful response must have an empty payload. On failure,
+//! `Error::application_status` retains the CTAP status byte if available.
 //!
-//! # Authentication
+//! Configuration changes persist on the device. Firmware 2.0.x returns
+//! CTAP2_ERR_UNHANDLED_REQUEST (0xF1) for authenticatorConfig.
 //!
-//! Every request carries pinUvAuthProtocol (key 3) and pinUvAuthParam
-//! (key 4). Unlike credentialManagement, the MAC input for config commands is
-//! `0xFF * 32 || 0x0D || subCommand || cbor(subCommandParams)`, as both the
-//! CTAP 2.1 specification and the CanoKey firmware require (see
-//! `ctap_config` in the firmware: the 32-byte 0xFF header, the command byte
-//! and the subcommand byte precede the raw subCommandParams encoding). When
-//! no parameters are sent the MAC input ends after the subcommand byte. The
-//! token must carry the authenticatorConfig permission
-//! ([`crate::pin::Permissions::AUTHENTICATOR_CONFIG`], 0x20); obtain it with
-//! [`crate::pin::get_pin_token_with_permissions`].
-//!
-//! # CanoKey firmware notes
-//!
-//! The firmware at HEAD supports exactly the three subcommands implemented
-//! here; enableEnterpriseAttestation (0x01) and vendor prototype (0xFF) are
-//! rejected with CTAP1_ERR_INVALID_PARAMETER (0x02, retained as
-//! [`ErrorKind::UnexpectedStatusWord`]). All three subcommands are persistent
-//! configuration changes stored on the device; nothing is rolled back.
-//! Firmware 2.0.x accepts command 0x0D but always fails it with
-//! CTAP2_ERR_UNHANDLED_REQUEST (0xF1, vendor range, also
-//! [`ErrorKind::UnexpectedStatusWord`]).
-//!
-//! This module is available with the default `clientpin` feature, which
-//! provides [`PinToken`].
+//! This module requires the `clientpin` feature.
 
 use crate::cbor::{self, Value};
 use crate::pin::PinToken;
@@ -66,15 +44,8 @@ fn uint(value: u64) -> Value {
     Value::Unsigned(value)
 }
 
-/// Build the complete config message: the 0x0D command byte followed by the
-/// canonical CBOR map `{1: subCommand, 2?: params, 3: pinUvAuthProtocol,
-/// 4: pinUvAuthParam}`.
-///
-/// pinUvAuthParam is `token.authenticate(protocol, 0xFF * 32 || 0x0D ||
-/// subCommand || cbor(params))`; the MAC input ends after the subcommand byte
-/// when no parameters are sent. This 0xFF-prefixed layout (verified against
-/// the firmware's `cfg_pin_msg` construction in `ctap_config`) differs from
-/// credentialManagement, whose MAC input has no 0xFF header or command byte.
+// Config authenticates the 32-byte FF prefix, command, subcommand and
+// exact encoded parameters. Omit the parameter bytes when absent.
 fn message(
     subcommand: u8,
     params: Option<Value>,
@@ -104,12 +75,9 @@ fn message(
 /// `0xFF * 32 || 0x0D || 0x02`). The token must carry
 /// [`crate::pin::Permissions::AUTHENTICATOR_CONFIG`].
 ///
-/// **This is a persistent configuration change.** Enabling alwaysUv requires
-/// user verification on every CTAP2 operation, and on CanoKey firmware it
-/// disables the legacy U2F/CTAP1 interface entirely: U2F REGISTER and
-/// AUTHENTICATE then fail with 6D00 ([`ErrorKind::UnsupportedFeature`], see
-/// the `u2f` module). The firmware permits disabling alwaysUv without a
-/// PIN when none is set, but this library always authenticates the request.
+/// Enabling alwaysUv requires user verification. On 3.1.x this disables
+/// U2F registration and authentication. Firmware 4.0.x uses CTAP2 only.
+/// The library always authenticates this persistent change.
 ///
 /// # Errors
 /// A non-success CTAP status byte is classified in the Command phase (0x33

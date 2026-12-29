@@ -118,7 +118,9 @@ fn unknown_firmware_has_baseline_not_invented_capabilities() {
         profile("1.5.2").capability(Capability::Metadata).support,
         Support::Unsupported
     );
-    assert!(AlgorithmConfig::parse(&[1, 0xe0, 5, 0x16, 0xe1, 0x53, 0x54]).is_ok());
+    let legacy = AlgorithmConfig::parse(&[1, 0xe0, 5, 0x16, 0xe1, 0x53, 0x54]).unwrap();
+    assert_eq!(legacy.wire_id(Algorithm::Sm2), Some(0x54));
+    assert_eq!(legacy.wire_id(Algorithm::EccP521), None);
     assert!(AlgorithmConfig::parse(&[1, 0xe0, 0xe0, 0x16, 0xe1, 0x53, 0x54]).is_err());
 }
 #[test]

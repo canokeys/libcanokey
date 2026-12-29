@@ -24,7 +24,6 @@ mod device;
 pub use canokey_protocol::ConnectionMedium;
 use canokey_protocol::{Error, ErrorKind};
 pub use device::{AppletFeature, DeviceCapabilities, DeviceKind};
-use std::collections::BTreeMap;
 /// Parsed actual CanoKey firmware version, separate from the PIV compatibility version.
 /// This parser is deliberately not a full SemVer implementation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -408,9 +407,10 @@ const PIV_EXTENDED_MAP_LEN: usize = 1 + PIV_EXTENSIONS.len();
 /// Missing extension fields stay absent; a disabled mapping exposes no command IDs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AlgorithmConfig {
-    enabled: bool,
-    ids: BTreeMap<Algorithm, u8>,
     raw: Vec<u8>,
+    // Number of validated IDs following the enable flag. Unknown suffixes
+    // and malformed disabled maps remain available only through raw().
+    id_count: usize,
 }
 impl AlgorithmConfig {
     /// Parse observed configuration without inventing missing extension fields.
@@ -429,60 +429,47 @@ impl AlgorithmConfig {
         if data.len() < 7 || data[0] > 1 {
             return Err(Error::new(ErrorKind::InvalidResponse));
         }
-        let enabled = data[0] == 1;
-        let mut ids = BTreeMap::new();
         let extended = data.len() >= PIV_EXTENDED_MAP_LEN;
-        if enabled || data.len() == PIV_EXTENDED_MAP_LEN {
-            let algorithms = PIV_EXTENSIONS
-                .into_iter()
-                .take(if extended {
-                    PIV_EXTENSIONS.len()
-                } else {
-                    PIV_3_1_ID_COUNT
-                })
-                .filter(|a| data.len() != 7 || *a != Algorithm::EccP521);
-            for (algorithm, &id) in algorithms.zip(&data[1..]) {
-                let reserved = if extended {
-                    matches!(id, 0x03 | 0x0a | 0xff)
-                } else {
-                    id == 0x06
-                };
-                if matches!(id, 0 | 0x07 | 0x11 | 0x14)
-                    || reserved
-                    || ids.values().any(|old| *old == id)
-                {
-                    if enabled {
-                        return Err(Error::new(ErrorKind::InvalidResponse));
-                    }
-                    // Keep malformed disabled observations opaque. A partial
-                    // reverse map could identify a different stored key.
-                    ids.clear();
-                    break;
-                }
-                ids.insert(algorithm, id);
-            }
+        let ids = if extended {
+            &data[1..PIV_EXTENDED_MAP_LEN]
+        } else {
+            &data[1..data.len().min(1 + PIV_3_1_ID_COUNT)]
+        };
+        let valid = ids.iter().enumerate().all(|(i, &id)| {
+            let reserved = if extended {
+                matches!(id, 0x03 | 0x0a | 0xff)
+            } else {
+                id == 0x06
+            };
+            !reserved && !matches!(id, 0 | 0x07 | 0x11 | 0x14) && !ids[..i].contains(&id)
+        });
+        if !valid && data[0] == 1 {
+            return Err(Error::new(ErrorKind::InvalidResponse));
         }
         Ok(Self {
-            enabled,
-            ids,
             raw: data.to_vec(),
+            id_count: if valid { ids.len() } else { 0 },
         })
     }
     /// Return whether the observed configuration enables algorithm extensions.
     pub fn enabled(&self) -> bool {
-        self.enabled
+        self.raw[0] == 1
     }
     /// Return an observed ID only when extensions are enabled and the field exists.
     pub fn wire_id(&self, algorithm: Algorithm) -> Option<u8> {
-        if !self.enabled {
+        if !self.enabled() {
             return None;
         }
-        self.ids.get(&algorithm).copied()
+        PIV_EXTENSIONS
+            .into_iter()
+            .filter(|a| self.raw.len() != 7 || *a != Algorithm::EccP521)
+            .zip(&self.raw[1..=self.id_count])
+            .find_map(|(a, &id)| (a == algorithm).then_some(id))
     }
-    // Both metadata decoding and EE writes require the entire validated map.
-    fn complete_4_0_map(&self) -> Option<&BTreeMap<Algorithm, u8>> {
-        (self.raw.len() == PIV_EXTENDED_MAP_LEN && self.ids.len() == PIV_EXTENSIONS.len())
-            .then_some(&self.ids)
+    // Identification and EE writes require a valid map regardless of the switch.
+    fn complete_4_0_map(&self) -> Option<&[u8]> {
+        (self.raw.len() == PIV_EXTENDED_MAP_LEN && self.id_count == PIV_EXTENSIONS.len())
+            .then_some(&self.raw[1..])
     }
     /// Borrow the complete original configuration, including unrecognized trailing bytes.
     pub fn raw(&self) -> &[u8] {
@@ -798,7 +785,7 @@ impl DeviceProfile {
             }
             if let Some(config) = &self.config {
                 return CapabilityStatus {
-                    support: if config.enabled {
+                    support: if config.enabled() {
                         Supported
                     } else {
                         Unsupported
@@ -1031,7 +1018,8 @@ impl DeviceProfile {
                 .as_ref()?
                 .complete_4_0_map()?
                 .iter()
-                .find_map(|(&algorithm, &wire)| (wire == id).then_some(algorithm));
+                .position(|&wire| wire == id)
+                .map(|i| PIV_EXTENSIONS[i]);
         }
         PIV_EXTENSIONS
             .into_iter()
