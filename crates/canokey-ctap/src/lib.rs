@@ -171,7 +171,7 @@ pub use ctap2::{
     get_assertion, get_info, get_next_assertion, make_credential, reset, selection,
     AuthenticatorInfo, GetAssertionParams, GetAssertionResponse, MakeCredentialParams,
     MakeCredentialResponse, PinUvAuth, PinUvAuthProtocol, PublicKeyCredentialDescriptor,
-    PublicKeyCredentialParameters, RelyingParty, UserEntity, MAX_USER_ID_LEN,
+    PublicKeyCredentialParameters, RelyingParty, UserEntity, MAX_RP_ID_LEN, MAX_USER_ID_LEN,
 };
 #[cfg(feature = "clientpin")]
 pub use hmacsecret::HmacSecretInput;

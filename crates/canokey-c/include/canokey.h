@@ -382,7 +382,8 @@ typedef struct {
   const uint8_t *pin; size_t pin_len;
   const uint8_t *data; size_t data_len; /* CHANGE_PIN: new PIN; WRITE_LEGACY_SM2: nine raw bytes. */
   /* CONFIGURE: presence/value bits LED, NDEF read-only, NDEF enabled, WebUSB.
-   * CONFIGURE_SM2: presence bits curve, algorithm. SET_NFC: values=0/1.
+   * CONFIGURE_SM2: presence bits curve, algorithm. Reserved IDs depend on
+   * firmware and return CNK_INVALID_ARGUMENT. SET_NFC: values=0/1.
    * RESET_APPLET: values=1 OpenPGP, 2 PIV, 3 OATH, 4 NDEF, 5 CTAP, 6 PASS.
    * Legacy switches: values=0/1. SET_LEGACY_OPENPGP_TOUCH: present=index
    * (0 SIG, 1 DEC, 2 AUT, 3 cache), values=0/1 or cache seconds. */

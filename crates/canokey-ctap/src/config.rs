@@ -54,7 +54,7 @@ const PARAM_FORCE_PIN_CHANGE: u64 = 0x03;
 
 /// Minimum value the firmware accepts for newMinPINLength
 /// (`CTAP_DEFAULT_MIN_PIN_LENGTH`); the factory rejects smaller values.
-pub const MIN_MIN_PIN_LENGTH: u8 = 4;
+pub const MIN_MIN_PIN_LENGTH: u8 = crate::pin::MIN_PIN_CODE_POINTS;
 /// Maximum number of RP IDs the firmware stores for setMinPINLength
 /// (`CTAP_MAX_RPIDS_FOR_SET_MIN_PIN_LENGTH`).
 pub const MAX_MIN_PIN_LENGTH_RP_IDS: usize = 4;
@@ -144,8 +144,9 @@ pub fn toggle_always_uv(
 ///
 /// # Errors
 /// Construction fails before any I/O with [`ErrorKind::InvalidArgument`] when
-/// `new_min_pin_length` is below [`MIN_MIN_PIN_LENGTH`], more than
-/// [`MAX_MIN_PIN_LENGTH_RP_IDS`] RP IDs are given, or an RP ID is empty.
+/// `new_min_pin_length` is outside 4..=63, more than
+/// [`MAX_MIN_PIN_LENGTH_RP_IDS`] RP IDs are given, or an RP ID is empty
+/// or exceeds [`crate::MAX_RP_ID_LEN`] UTF-8 bytes.
 /// Response failures follow [`toggle_always_uv`].
 pub fn set_min_pin_length(
     token: &PinToken,
@@ -156,8 +157,9 @@ pub fn set_min_pin_length(
     options: OperationOptions,
 ) -> Result<Operation<()>, Error> {
     if new_min_pin_length < MIN_MIN_PIN_LENGTH
+        || usize::from(new_min_pin_length) > crate::pin::MAX_PIN_BYTES
         || rp_ids.len() > MAX_MIN_PIN_LENGTH_RP_IDS
-        || rp_ids.iter().any(|id| id.is_empty())
+        || rp_ids.iter().any(|id| !crate::ctap2::valid_rp_id(id))
     {
         return Err(invalid_argument());
     }

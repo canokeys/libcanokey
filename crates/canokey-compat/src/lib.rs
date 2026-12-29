@@ -911,6 +911,29 @@ impl DeviceProfile {
         }
         status
     }
+    /// Validate supplied CTAP SM2 identifiers for the eight-byte Admin format.
+    /// Omitted fields are unchecked until the caller merges the stored values.
+    ///
+    /// # Errors
+    /// Returns a capability error outside the supported series or
+    /// [`ErrorKind::InvalidArgument`] for a reserved curve or fixed COSE algorithm.
+    pub fn validate_ctap_sm2_ids(
+        &self,
+        curve_id: Option<i32>,
+        algorithm_id: Option<i32>,
+    ) -> Result<(), Error> {
+        self.capability(Capability::AdminSm2).require()?;
+        self.capability(Capability::AdminExtendedConfiguration)
+            .require()?;
+        if matches!(curve_id, Some(0..=8 | 256..=259))
+            || matches!(algorithm_id, Some(-7 | -8 | -49))
+            || (self.is_4_0_series()
+                && matches!(algorithm_id, Some(-9 | -19 | -35 | -48 | -50 | -51 | -53)))
+        {
+            return Err(Error::new(ErrorKind::InvalidArgument));
+        }
+        Ok(())
+    }
     /// Whether PIV uses the 4.0.x PQC APDU field tags and ML-DSA input modes.
     /// This selects wire encoding. Callers still check algorithm support separately.
     pub fn piv_uses_new_pqc_tags(&self) -> bool {

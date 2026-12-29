@@ -23,7 +23,7 @@
 //! and [`PinToken`] redact their key material in Debug and zeroize on drop.
 //! The CanoKey firmware counts PIN length in Unicode code points; PIN
 //! validation here rejects fewer than 4 code points, more than 63 UTF-8
-//! bytes, and invalid UTF-8 before any I/O.
+//! bytes, invalid UTF-8 and NUL anywhere before any I/O.
 //!
 //! # CanoKey firmware notes
 //!
@@ -58,10 +58,10 @@ const SUBCOMMAND_GET_PIN_TOKEN_WITH_PERMISSIONS: u8 = 0x09;
 /// padPin output width: the UTF-8 PIN zero-padded to exactly 64 bytes.
 const PADDED_PIN_LEN: usize = 64;
 /// Maximum UTF-8 byte length of a PIN (CTAP2); also the firmware default.
-const MAX_PIN_BYTES: usize = 63;
+pub(crate) const MAX_PIN_BYTES: usize = PADDED_PIN_LEN - 1;
 /// Minimum PIN length in Unicode code points (the firmware counts code
 /// points, not bytes).
-const MIN_PIN_CODE_POINTS: usize = 4;
+pub(crate) const MIN_PIN_CODE_POINTS: u8 = 4;
 /// HKDF-SHA-256 salt for protocol V2 shared-secret derivation.
 const HKDF_SALT: [u8; 32] = [0u8; 32];
 /// HKDF info string for the protocol V2 HMAC key half.
@@ -190,11 +190,13 @@ impl fmt::Debug for PinToken {
     }
 }
 
-/// Validate a PIN before any I/O: 4..=63 Unicode code points, at most 63
-/// UTF-8 bytes, valid UTF-8. The firmware counts code points.
+/// Reject NUL even at the end: the device would strip it as padding on set/change.
 fn validate_pin(pin: &[u8]) -> Result<(), Error> {
+    if pin.len() > MAX_PIN_BYTES || pin.contains(&0) {
+        return Err(invalid_pin());
+    }
     let text = std::str::from_utf8(pin).map_err(|_| invalid_pin())?;
-    if pin.len() > MAX_PIN_BYTES || text.chars().count() < MIN_PIN_CODE_POINTS {
+    if text.chars().count() < usize::from(MIN_PIN_CODE_POINTS) {
         return Err(invalid_pin());
     }
     Ok(())
@@ -475,8 +477,8 @@ pub fn get_pin_retries(
 /// requires `iv` to be `None` (V1 uses a zero IV by specification).
 ///
 /// # Errors
-/// An invalid PIN (fewer than 4 code points, more than 63 UTF-8 bytes, or
-/// invalid UTF-8) fails as [`ErrorKind::InvalidPin`]; a missing IV under V2
+/// An invalid PIN (fewer than 4 code points, more than 63 UTF-8 bytes,
+/// invalid UTF-8 or any NUL) fails as [`ErrorKind::InvalidPin`]; a missing IV under V2
 /// or a present IV under V1 fails as [`ErrorKind::InvalidArgument`]; both
 /// fail before any I/O. A PIN already set surfaces as a classified CTAP
 /// status (0x30 NOT_ALLOWED) in the Command phase.
@@ -659,7 +661,7 @@ pub fn get_pin_token(
 /// Wire format: `0x06` followed by `{1: pinUvAuthProtocol, 2: 0x09,
 /// 3: keyAgreement, 6: pinHashEnc, 9: permissions, 10?: rpId}`. `rp_id`, when
 /// present, binds the token to that relying party (getAssertion only) and
-/// must be non-empty. `permissions` must be non-zero.
+/// must be 1–254 UTF-8 bytes. `permissions` must be non-zero.
 ///
 /// # Randomness
 ///
@@ -668,7 +670,7 @@ pub fn get_pin_token(
 ///
 /// # Errors
 /// PIN validation and IV rules match [`set_pin`]; zero permissions or an
-/// empty rpId fail as [`ErrorKind::InvalidArgument`] before any I/O. Token
+/// empty or oversized rpId fail as [`ErrorKind::InvalidArgument`] before any I/O. Token
 /// decryption failures follow [`get_pin_token`].
 pub fn get_pin_token_with_permissions(
     session: &PinSession,
@@ -680,7 +682,7 @@ pub fn get_pin_token_with_permissions(
 ) -> Result<Operation<PinToken>, Error> {
     validate_pin(pin)?;
     check_iv(session.protocol, iv)?;
-    if permissions.bits() == 0 || matches!(rp_id, Some("")) {
+    if permissions.bits() == 0 || rp_id.is_some_and(|id| !crate::ctap2::valid_rp_id(id)) {
         return Err(invalid_argument());
     }
     let hash = pin_hash(pin);

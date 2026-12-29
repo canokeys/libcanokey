@@ -35,6 +35,13 @@ pub(crate) const EXT_HMAC_SECRET: &str = "hmac-secret";
 #[cfg(feature = "clientpin")]
 pub(crate) const EXT_HMAC_SECRET_MC: &str = "hmac-secret-mc";
 
+/// Maximum UTF-8 byte length of a relying party ID in CanoKey CTAP requests.
+pub const MAX_RP_ID_LEN: usize = 254;
+
+pub(crate) fn valid_rp_id(id: &str) -> bool {
+    (1..=MAX_RP_ID_LEN).contains(&id.len())
+}
+
 /// Maximum byte length of a user ID in makeCredential/getAssertion (CTAP2).
 pub const MAX_USER_ID_LEN: usize = 64;
 
@@ -169,7 +176,7 @@ impl PublicKeyCredentialDescriptor {
 /// A relying party entity as sent in authenticatorMakeCredential (key 2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RelyingParty {
-    /// The relying party ID, for example `"example.com"`; must not be empty.
+    /// The relying party ID, for example `"example.com"`. Requests require 1–254 UTF-8 bytes.
     pub id: String,
     /// An optional human-readable relying party name.
     pub name: Option<String>,
@@ -371,7 +378,7 @@ impl AuthenticatorInfo {
 pub struct MakeCredentialParams {
     /// The SHA-256 hash of the client data (key 1, required).
     pub client_data_hash: [u8; 32],
-    /// The relying party (key 2, required); `rp.id` must not be empty.
+    /// The relying party (key 2, required); `rp.id` must be 1–254 UTF-8 bytes.
     pub rp: RelyingParty,
     /// The user (key 3, required); `user.id` must be 1..=64 bytes.
     pub user: UserEntity,
@@ -441,7 +448,7 @@ impl MakeCredentialParams {
 /// assertion.
 #[derive(Clone, Debug)]
 pub struct GetAssertionParams {
-    /// The relying party ID (key 1, required); must not be empty.
+    /// The relying party ID (key 1, required), 1–254 UTF-8 bytes.
     pub rp_id: String,
     /// The SHA-256 hash of the client data (key 2, required).
     pub client_data_hash: [u8; 32],
@@ -856,7 +863,8 @@ pub fn get_info(options: OperationOptions) -> Result<Operation<AuthenticatorInfo
 ///
 /// # Errors
 /// Construction fails before any I/O with [`ErrorKind::InvalidArgument`]
-/// when `rp.id` is empty, `user.id` is empty or longer than
+/// when `rp.id` is empty or exceeds [`MAX_RP_ID_LEN`] UTF-8 bytes,
+/// `user.id` is empty or longer than
 /// [`MAX_USER_ID_LEN`] bytes, `pub_key_cred_params` is empty,
 /// `enterprise_attestation` is not 1 or 2, a raw `extensions` entry repeats
 /// the key of a typed extension field that is also set (`"hmac-secret"` /
@@ -871,7 +879,7 @@ pub fn make_credential(
     options: OperationOptions,
 ) -> Result<Operation<MakeCredentialResponse>, Error> {
     let raw_extension = |name: &str| params.extensions.iter().any(|(key, _)| key == name);
-    if params.rp.id.is_empty()
+    if !valid_rp_id(&params.rp.id)
         || params.user.id.is_empty()
         || params.user.id.len() > MAX_USER_ID_LEN
         || params.pub_key_cred_params.is_empty()
@@ -989,7 +997,8 @@ pub fn make_credential(
 ///
 /// # Errors
 /// Construction fails before any I/O with [`ErrorKind::InvalidArgument`]
-/// when `rp_id` is empty or a raw `extensions` entry repeats
+/// when `rp_id` is empty or exceeds [`MAX_RP_ID_LEN`] UTF-8 bytes,
+/// or a raw `extensions` entry repeats
 /// `"hmac-secret"` while the typed `hmac_secret` field is also set.
 /// Response failures follow [`get_info`]; a response missing `authData` or
 /// `signature` is [`ErrorKind::InvalidResponse`] in [`Phase::Parsing`](canokey_protocol::Phase::Parsing). When
@@ -1000,7 +1009,7 @@ pub fn get_assertion(
     params: GetAssertionParams,
     options: OperationOptions,
 ) -> Result<Operation<GetAssertionResponse>, Error> {
-    if params.rp_id.is_empty() {
+    if !valid_rp_id(&params.rp_id) {
         return Err(invalid_argument());
     }
     #[cfg(feature = "clientpin")]

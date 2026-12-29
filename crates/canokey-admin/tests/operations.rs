@@ -161,6 +161,75 @@ fn sm2_signed_patch_preserves_other_id() {
     }
 }
 #[test]
+fn sm2_reserved_algorithms_follow_the_actual_firmware() {
+    let modern =
+        DeviceProfile::from_observations(DeviceObservations::new(b"4.0.1".to_vec())).unwrap();
+    let configure = |device: &DeviceProfile, curve_id, id| {
+        operation(
+            device,
+            Request::ConfigureSm2(Sm2Patch {
+                curve_id,
+                algorithm_id: Some(id),
+            }),
+            Some(pin()),
+            Default::default(),
+        )
+    };
+    for id in [-7, -8, -49, -9, -19, -35, -48, -50, -51, -53] {
+        for curve in [None, Some(9)] {
+            assert_eq!(
+                configure(&modern, curve, id).unwrap_err().kind,
+                ErrorKind::InvalidArgument
+            );
+        }
+        assert_eq!(
+            configure(&profile(), None, id).is_err(),
+            matches!(id, -7 | -8 | -49)
+        );
+    }
+    // Custom IDs are signed i32 values, even when their low byte matches a fixed ID.
+    for id in [-54, 0, 0xf7] {
+        configure(&modern, Some(9), id).unwrap();
+    }
+}
+
+#[test]
+fn sm2_patch_checks_inherited_ids_before_write_and_permits_repair() {
+    let device =
+        DeviceProfile::from_observations(DeviceObservations::new(b"4.0.0".to_vec())).unwrap();
+    let read = |curve_id, algorithm_id| {
+        let mut op = operation_with_access(
+            &device,
+            Request::ConfigureSm2(Sm2Patch {
+                curve_id,
+                algorithm_id,
+            }),
+            Access::Existing,
+            Default::default(),
+        )
+        .unwrap();
+        op.start().unwrap();
+        assert_eq!(op.command().unwrap().as_bytes(), [0, 0x11, 0, 0, 0]);
+        op
+    };
+    let stored = [0, 0, 0, 9, 0xff, 0xff, 0xff, 0xf7, 0x90, 0];
+    for curve in [9, 10] {
+        let mut op = read(Some(curve), None);
+        assert_eq!(
+            op.advance(&stored).unwrap_err().kind,
+            ErrorKind::InvalidArgument
+        );
+        assert!(op.command().is_err());
+    }
+    let mut repair = read(None, Some(-54));
+    repair.advance(&stored).unwrap();
+    assert_eq!(
+        repair.command().unwrap().as_bytes(),
+        [0, 0x12, 0, 0, 8, 0, 0, 0, 9, 0xff, 0xff, 0xff, 0xca]
+    );
+}
+
+#[test]
 fn read_formats_and_malformed_data() {
     let mut op = begin(Request::FlashUsage, false);
     op.advance(&[250, 1, 0x90, 0]).unwrap();

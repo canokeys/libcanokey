@@ -65,6 +65,13 @@ static void air_profile(void) {
     op = NULL;
     assert(cnk_admin_new(linked,&d,NULL,&op,&error)==CNK_PROTOCOL_ERROR);
     assert(!op && error.kind==CNK_ERROR_UNSUPPORTED_FEATURE);
+    d.kind = CNK_ADMIN_CONFIGURE_SM2;
+    d.present = 2;
+    d.algorithm_id = -53;
+    d.pin = (const uint8_t *)"654321";
+    d.pin_len = 6;
+    assert(cnk_admin_new(linked,&d,NULL,&op,&error)==CNK_INVALID_ARGUMENT);
+    assert(!op && error.kind==CNK_ERROR_INVALID_ARGUMENT);
     assert(cnk_profile_with_available_features(linked,0x1f,&profile,NULL)==CNK_OK);
     assert(cnk_profile_admin_feature_mask(profile,&mask,NULL)==CNK_OK && mask==0x14);
     cnk_profile_free(profile);

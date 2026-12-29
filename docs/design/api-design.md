@@ -332,7 +332,14 @@ takes a Short or Long slot with Off, a printable ASCII password of at most
 and copy the raw dump with `cnk_operation_result_copy_bytes`.
 
 On 3.1.x and 4.0.x, CTAP SM2 configuration contains two signed big-endian i32
-identifiers. Keyboard map commands on these series require PASS hardware and
+identifiers. Both series reserve curves 0–8 and 256–259 and COSE algorithms
+`-7`, `-8` and `-49`. Firmware 4.0.x additionally reserves `-9`, `-19`, `-35`,
+`-48`, `-50`, `-51` and `-53`. `ConfigureSm2` uses
+`DeviceProfile::validate_ctap_sm2_ids` to reject reserved input with
+`InvalidArgument` before SELECT or VERIFY. It checks the merged pair after
+the read and before any write. An explicit replacement can repair an old ID.
+
+Keyboard map commands on these series require PASS hardware and
 Admin authorization for reads and writes. INS 46 uses P1 zero and P2 zero
 for the layout or one for the 256-byte table. INS 45 chains the 256-byte
 write with the layout ID in P2. Air rejects physical touch policies for OATH,
@@ -569,6 +576,11 @@ to choose supported options and algorithms. The raw getInfo map is also
 available. Firmware 4.0.x can advertise ES384, Ed448 and all three ML-DSA sets.
 Use CTAP2 on 4.0.x, where U2F commands return 6D00.
 
+Every RP ID supplied to `make_credential`, `get_assertion`,
+`get_pin_token_with_permissions` or `set_min_pin_length` must contain 1–254
+UTF-8 bytes (`ctap::MAX_RP_ID_LEN`). Invalid lengths return `InvalidArgument`
+during construction. Credential management takes a fixed-size RP ID hash.
+
 `cbor` implements the strict canonical CBOR CTAP2 authenticators speak:
 definite-length items only, shortest-form integers and lengths, no tags, at
 most 64 nesting levels, duplicate map keys rejected and no trailing bytes. The canonical
@@ -614,11 +626,14 @@ With the `clientpin` feature (default on canokey-ctap, opt-in via
 protocols 1 and 2: `get_key_agreement` takes a caller-supplied 32-byte
 ephemeral P-256 scalar and validates the authenticator's peer key as a P-256
 ECDH-ES+HKDF-256 COSE key; `get_pin_retries`; `set_pin`/`change_pin` with
-the 64-byte zero-padded PIN encoding (PINs are validated before any I/O:
-fewer than 4 Unicode code points, more than 63 UTF-8 bytes and invalid UTF-8
-are rejected); `get_pin_token` (legacy subcommand 0x05, which the CanoKey
-firmware restricts to makeCredential/getAssertion permissions) and
+the 64-byte zero-padded PIN encoding, `get_pin_token` (legacy subcommand 0x05,
+which CanoKey restricts to makeCredential/getAssertion permissions) and
 `get_pin_token_with_permissions` (0x09 with a `Permissions` bitfield).
+All plaintext PIN inputs, including the old and new PIN on change, require
+valid UTF-8, at least four Unicode code points, at most 63 bytes and no NUL.
+Construction returns `InvalidPin` for violations. Only the encoder adds trailing
+zero padding.
+
 Protocol v1 derives the shared secret as SHA-256 of the ECDH X coordinate,
 encrypts under a zero IV and truncates pinUvAuthParam HMACs to 16 bytes;
 protocol v2 derives HKDF-SHA-256 HMAC/AES halves, encrypts under a fresh
@@ -646,8 +661,10 @@ pinUvAuthProtocol and pinUvAuthParam computed over
 `0xFF * 32 || 0x0D || subCommand || cbor(subCommandParams)` — the MAC input
 ends after the subcommand byte when no parameters are sent — with a
 pinUvAuthToken holding `Permissions::AUTHENTICATOR_CONFIG`; a successful
-response must have an empty payload. Construction enforces
-`MIN_MIN_PIN_LENGTH` (4) and `MAX_MIN_PIN_LENGTH_RP_IDS` (4) before any I/O.
+response must have an empty payload. Construction requires a minimum PIN
+length in `4..=63` and at most four RP IDs. Out-of-range values return
+`InvalidArgument` before token authentication. The device enforces its
+currently configured minimum.
 All three subcommands are persistent configuration changes. Enabling alwaysUv
 requires user verification on CTAP2 and disables U2F registration and
 authentication on 3.1.x. Use `enable_long_touch_for_reset_with_profile` to

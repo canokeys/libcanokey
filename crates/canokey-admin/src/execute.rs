@@ -35,17 +35,6 @@ fn write(ins: u8, p1: u8, p2: u8, data: Vec<u8>) -> LogicalCommand {
 fn argument() -> Error {
     Error::new(ErrorKind::InvalidArgument)
 }
-fn sm2_valid(s: Sm2Configuration) -> Result<(), Error> {
-    if s.curve_id == 0
-        || (1..=8).contains(&s.curve_id)
-        || (256..=259).contains(&s.curve_id)
-        || [-7, -8, -49].contains(&s.algorithm_id)
-    {
-        return Err(argument());
-    }
-    Ok(())
-}
-
 /// Build an Admin operation, copying only required profile evidence and owning inputs.
 ///
 /// Request availability and response layouts depend on the firmware profile.
@@ -141,12 +130,7 @@ pub fn operation_with_access(
         | Request::KeyboardKeymap
         | Request::SetKeyboardKeymap { .. }
         | Request::ClearKeyboardKeymap => profile.capability(Capability::AdminKeymap).require()?,
-        Request::ConfigureSm2(_) => {
-            profile.capability(Capability::AdminSm2).require()?;
-            profile
-                .capability(Capability::AdminExtendedConfiguration)
-                .require()?;
-        }
+        Request::ConfigureSm2(p) => profile.validate_ctap_sm2_ids(p.curve_id, p.algorithm_id)?,
         Request::PassConfiguration
         | Request::SetPassConfiguration(_)
         | Request::PassSlots
@@ -226,12 +210,6 @@ pub fn operation_with_access(
         && matches!(request, Request::PinStatus | Request::FactoryReset)
     {
         return Err(argument());
-    }
-    if let Request::ConfigureSm2(p) = &request {
-        sm2_valid(Sm2Configuration {
-            curve_id: p.curve_id.unwrap_or(9),
-            algorithm_id: p.algorithm_id.unwrap_or(-54),
-        })?;
     }
     let mut queue = VecDeque::new();
     if !matches!(access, Access::Existing) {
@@ -520,8 +498,9 @@ impl Admin {
                     curve_id: p.curve_id.unwrap_or(old.curve_id),
                     algorithm_id: p.algorithm_id.unwrap_or(old.algorithm_id),
                 };
+                self.profile
+                    .validate_ctap_sm2_ids(Some(new.curve_id), Some(new.algorithm_id))?;
                 if new != old {
-                    sm2_valid(new)?;
                     self.queue.push_back((
                         write(0x12, 0, 0, new.to_bytes().to_vec()),
                         Stage::Write(true),

@@ -61,36 +61,36 @@ fn set_min_pin_length_golden() {
     op.take_result().unwrap();
 }
 
-// --------------------------------------------------------- set_min_pin_length
-
 #[test]
-fn set_min_pin_length_below_floor_fails_before_io() {
+fn set_min_pin_length_checks_policy_and_each_rp_in_utf8_bytes() {
     let token = token_v1();
-    let error = set_min_pin_length(
-        &token,
-        PinUvAuthProtocol::V1,
-        3,
-        None,
-        Vec::new(),
-        OperationOptions::default(),
-    )
-    .unwrap_err();
-    assert_eq!(error.kind, ErrorKind::InvalidArgument);
-}
-
-#[test]
-fn set_min_pin_length_empty_rp_id_fails_before_io() {
-    let token = token_v1();
-    let error = set_min_pin_length(
-        &token,
-        PinUvAuthProtocol::V1,
-        8,
-        None,
-        vec![String::new()],
-        OperationOptions::default(),
-    )
-    .unwrap_err();
-    assert_eq!(error.kind, ErrorKind::InvalidArgument);
+    let request = |minimum, ids| {
+        set_min_pin_length(
+            &token,
+            PinUvAuthProtocol::V1,
+            minimum,
+            None,
+            ids,
+            Default::default(),
+        )
+    };
+    for minimum in [3, 64] {
+        assert_eq!(
+            request(minimum, vec![]).unwrap_err().kind,
+            ErrorKind::InvalidArgument
+        );
+    }
+    assert!(request(4, vec!["a".repeat(254)]).is_ok());
+    let boundary = "é".repeat(127);
+    assert!(request(63, vec![boundary.clone()]).is_ok());
+    for invalid in [String::new(), "a".repeat(255), boundary + "x"] {
+        assert_eq!(
+            request(4, vec!["example.org".into(), invalid])
+                .unwrap_err()
+                .kind,
+            ErrorKind::InvalidArgument
+        );
+    }
 }
 
 #[test]

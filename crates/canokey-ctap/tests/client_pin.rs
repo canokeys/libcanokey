@@ -331,9 +331,7 @@ fn pin_validation_fails_before_io() {
         let error = set_pin(&session, pin, None, OperationOptions::default()).unwrap_err();
         assert_eq!(error.kind, ErrorKind::InvalidPin, "pin {pin:?}");
     }
-    // More than 63 UTF-8 bytes.
-    let error = set_pin(&session, &[b'a'; 64], None, OperationOptions::default()).unwrap_err();
-    assert_eq!(error.kind, ErrorKind::InvalidPin);
+    assert!(set_pin(&session, "aé界🔑".as_bytes(), None, Default::default()).is_ok());
     // Invalid UTF-8.
     let error = set_pin(
         &session,
@@ -343,8 +341,40 @@ fn pin_validation_fails_before_io() {
     )
     .unwrap_err();
     assert_eq!(error.kind, ErrorKind::InvalidPin);
-    // Boundary: 63 one-byte code points is accepted.
-    assert!(set_pin(&session, &[b'a'; 63], None, OperationOptions::default()).is_ok());
+    let mut pin = "界".repeat(21);
+    assert!(set_pin(&session, pin.as_bytes(), None, Default::default()).is_ok());
+    pin.push('a');
+    assert_eq!(
+        set_pin(&session, pin.as_bytes(), None, Default::default())
+            .unwrap_err()
+            .kind,
+        ErrorKind::InvalidPin
+    );
+}
+
+#[test]
+fn plaintext_pin_operations_reject_embedded_and_trailing_nul() {
+    let session = session(PinUvAuthProtocol::V1);
+    let options = OperationOptions::default();
+    for pin in [b"12\x0034", b"1234\0"] {
+        for error in [
+            set_pin(&session, pin, None, options).unwrap_err(),
+            change_pin(&session, pin, b"5678", None, options).unwrap_err(),
+            change_pin(&session, b"5678", pin, None, options).unwrap_err(),
+            get_pin_token(&session, pin, None, options).unwrap_err(),
+            get_pin_token_with_permissions(
+                &session,
+                pin,
+                Permissions::GET_ASSERTION,
+                None,
+                None,
+                options,
+            )
+            .unwrap_err(),
+        ] {
+            assert_eq!(error.kind, ErrorKind::InvalidPin);
+        }
+    }
 }
 
 #[test]
@@ -374,16 +404,20 @@ fn permissions_argument_validation() {
     )
     .unwrap_err();
     assert_eq!(error.kind, ErrorKind::InvalidArgument);
-    let error = get_pin_token_with_permissions(
-        &session,
-        b"1234",
-        Permissions::GET_ASSERTION,
-        Some(""),
-        Some(&IV_V2),
-        OperationOptions::default(),
-    )
-    .unwrap_err();
-    assert_eq!(error.kind, ErrorKind::InvalidArgument);
+    let request = |rp: &str| {
+        get_pin_token_with_permissions(
+            &session,
+            b"1234",
+            Permissions::GET_ASSERTION,
+            Some(rp),
+            Some(&IV_V2),
+            Default::default(),
+        )
+    };
+    assert!(request(&"a".repeat(254)).is_ok());
+    for rp in ["", &"a".repeat(255)] {
+        assert_eq!(request(rp).unwrap_err().kind, ErrorKind::InvalidArgument);
+    }
 }
 
 #[test]

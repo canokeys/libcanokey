@@ -347,11 +347,6 @@ fn make_credential_invalid_arguments_fail_before_io() {
     let cases: Vec<MakeCredentialParams> = vec![
         {
             let mut p = valid();
-            p.rp.id = String::new();
-            p
-        },
-        {
-            let mut p = valid();
             p.user.id = Vec::new();
             p
         },
@@ -458,10 +453,23 @@ fn get_assertion_golden_command_and_typed_response() {
 }
 
 #[test]
-fn get_assertion_empty_rp_id_rejected_before_io() {
-    let params = GetAssertionParams::new("", [0xdd; 32]);
-    let error = get_assertion(params, OperationOptions::default()).unwrap_err();
-    assert_eq!(error.kind, ErrorKind::InvalidArgument);
+fn credential_requests_share_rp_id_byte_limits() {
+    let make = |id| {
+        let mut params = make_credential_params();
+        params.rp.id = id;
+        make_credential(params, Default::default())
+    };
+    let assertion = |id| get_assertion(GetAssertionParams::new(id, [0xdd; 32]), Default::default());
+    let boundary = "é".repeat(127);
+    assert!(make(boundary.clone()).is_ok());
+    assert!(assertion(boundary.clone()).is_ok());
+    for id in [String::new(), boundary + "a"] {
+        assert_eq!(
+            make(id.clone()).unwrap_err().kind,
+            ErrorKind::InvalidArgument
+        );
+        assert_eq!(assertion(id).unwrap_err().kind, ErrorKind::InvalidArgument);
+    }
 }
 
 #[test]

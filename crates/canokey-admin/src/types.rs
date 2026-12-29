@@ -265,7 +265,9 @@ impl Sm2Configuration {
         bytes
     }
 }
-/// Partial SM2 update. The operation reads and preserves the other identifier.
+/// Partial or full CTAP SM2 update. Reserved identifiers fail with
+/// `InvalidArgument` at construction for supplied values and before writing
+/// for values inherited from the device. The reserved set depends on firmware.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Sm2Patch {
     /// Replacement curve identifier, subject to firmware's reserved-ID rules.
