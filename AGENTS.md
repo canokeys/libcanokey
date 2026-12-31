@@ -16,7 +16,7 @@
 - Reuse maintained dependencies for standard cryptography and key formats; do not implement cryptographic primitives or constant-time comparison locally. Add dependencies with their first concrete use, choose minimal features, and check MSRV, licenses, secret handling and native/wasm dependency closure. Randomness remains caller-supplied.
 - Certificate inspection parses fields and encodings without enforcing certificate validity, identity, trust, attestation profiles, or agreement between inner/outer signature algorithms. Preserve asserted values and original bytes; application policy remains outside parsing.
 - Public errors must retain typed categories/fields; use thiserror for implementations, leaving anyhow-style aggregation to applications. Standard certificate inspection lives in the optional external x509-info crate from crates.io; trust policy stays in callers. Test default and all-feature builds when optional APIs change.
-- Put protocol logic in its applet crate, firmware rules in compat, shared public-key encodings in canokey-key, and probe orchestration in the facade. Applets must not depend on each other for key formats. The internal machine interface is for composition, not transport callbacks.
+- Keep the Rust API in `canokey` and the C ABI in `canokey-c`. Put protocol logic in the corresponding applet module, firmware rules in `compatibility`, shared public-key encodings in `key`, and discovery in `probe`. Applets must not depend on each other for key formats. The internal machine interface is for composition, not transport callbacks.
 - Distinguish Unknown from Unsupported. PIV compatibility versions are not actual firmware versions. Generic YubiKey support is not CanoKey support evidence.
 
 ## Protocol and secrets

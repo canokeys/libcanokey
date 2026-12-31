@@ -1,12 +1,8 @@
 # canokey
 
-Host-side protocol library for [CanoKey](https://canokeys.org) devices. This facade
-crate re-exports every applet — PIV, OpenPGP, OATH, FIDO2/CTAP, Admin, NDEF — plus
-device probing, and is the crate most Rust applications should depend on.
-
-The library never performs I/O: it builds command APDUs and parses responses while
-your application owns the transport (PC/SC, USB, NFC) and drives each exchange.
-There is no runtime, no credential cache and no mutable global state.
+Use [CanoKey](https://canokeys.org) over your own PC/SC, USB or NFC transport.
+Probe the device, then pass its profile to applet operations. Your application
+sends each command and returns the complete response, including SW1/SW2.
 
 ```rust,ignore
 use canokey::{probe_device, ProbeMode, ProbeOptions, Step};
@@ -22,12 +18,25 @@ while step == Step::Exchange {
 let profile = op.take_result()?;
 ```
 
-Optional features: `x509` (certificate inspection), `serde` (serialization of
-inspection results), `clientpin` (CTAP ClientPIN, credential management,
-authenticatorConfig and largeBlobs). C applications use the `canokey-c` crate
-instead.
+## Features
 
-- Documentation: <https://docs.rs/canokey>
-- Repository, examples and guides: <https://github.com/canokeys/libcanokey>
+The default features are `piv`, `openpgp`, `oath` and `ctap`. CTAP includes
+ClientPIN, credential management, authenticator configuration and large blobs.
+The legacy `clientpin` feature enables `ctap`. Use `x509` for certificate
+inspection or `serde` to serialize inspection results.
+
+For PIV with the base API, disable the other default features.
+
+```toml
+[dependencies]
+canokey = { version = "0.3", default-features = false, features = ["piv"] }
+```
+
+Device probing, Admin, NDEF, APDU/TLV codecs and firmware compatibility
+remain available with all default features disabled.
+
+- [API documentation](https://docs.rs/canokey)
+- [Examples and integration guides](https://github.com/canokeys/libcanokey)
+- [Upgrading to 0.3](https://github.com/canokeys/libcanokey/blob/main/docs/design/api-design.md#upgrading-to-03)
 
 License: Apache-2.0

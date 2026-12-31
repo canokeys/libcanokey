@@ -25,6 +25,13 @@ jobs:
       - run: cargo test --workspace --all-features --locked
       - run: cargo test -p canokey-c --no-default-features --features piv --locked
       - if: runner.os == 'Linux'
+        name: Check isolated Rust features
+        run: |
+          cargo test -p canokey --no-default-features --locked
+          for feature in piv openpgp oath ctap clientpin x509 serde; do
+            cargo check -p canokey --no-default-features --features "$feature" --all-targets --locked
+          done
+      - if: runner.os == 'Linux'
         name: Build API documentation
         env:
           RUSTDOCFLAGS: -D warnings

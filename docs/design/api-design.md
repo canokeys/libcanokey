@@ -3,6 +3,35 @@
 [README](../../README.md) lists implemented features and examples. Rustdoc and the
 [experimental C header](../../crates/canokey-c/include/canokey.h) define signatures.
 
+## Upgrading to 0.3
+
+Depend on `canokey` for Rust. Keep `canokey-c` for the C ABI. The header,
+ABI version, opaque handles and C feature names are unchanged.
+
+| Previous Rust dependency | Import in 0.3 | Required feature |
+| --- | --- | --- |
+| `canokey-protocol` | `canokey::protocol` | Always available |
+| `canokey-compat` | `canokey::compatibility` | Always available |
+| `canokey-admin`, `canokey-ndef` | `canokey::admin`, `canokey::ndef` | Always available |
+| `canokey-key` | `canokey::key` | `piv` or `openpgp` |
+| `canokey-piv` | `canokey::piv` | `piv` |
+| `canokey-openpgp` | `canokey::openpgp` | `openpgp` |
+| `canokey-oath` | `canokey::oath` | `oath` |
+| `canokey-ctap` | `canokey::ctap` | `ctap` |
+
+The four applet features are on by default. For a smaller build, set
+`default-features = false` and select only the features you need.
+`ProbeMode::Piv` remains available even without the `piv` feature.
+Low-level callers can import `canokey::operation::{conversation, ResponseData}`
+and `canokey::StatusWord` directly. Use types from the same version of
+`canokey` throughout a conversation.
+
+The `ctap` feature includes ClientPIN. The old `clientpin` feature name
+still works as an alias. When migrating code that used CTAP without
+ClientPIN, prefer `MakeCredentialParams::new` and `GetAssertionParams::new`.
+For struct literals, initialize `MakeCredentialParams::hmac_secret_mc` and
+`GetAssertionParams::hmac_secret` to `None` when unused.
+
 ## Ownership and execution
 
 | Object | Contents | Application owner |
@@ -621,7 +650,7 @@ A final SELECT failure of 6A82 maps to `UnsupportedDevice`. ISO 6985 maps to
 is available in `Error::status_word`. A successful ISO response must include
 a CTAP status byte. Raw exchanges expose it through `CtapResponse::status`.
 Typed operations classify CTAP failures in the command phase and retain the
-byte in `Error::application_status`. See [CTAP status codes](https://docs.rs/canokey-ctap/latest/canokey_ctap/status/).
+byte in `Error::application_status`. See `canokey::ctap::status` for the mapping.
 
 ### Authenticator reset
 
@@ -670,8 +699,7 @@ enforces its stored minimum and rejects attempts to lower it.
 
 ### ClientPIN and authenticated operations
 
-Enable `canokey/clientpin` on the facade. The standalone `canokey-ctap` crate
-enables this feature by default.
+ClientPIN is part of the `ctap` feature.
 
 On current 4.0.x firmware the idle token lifetime is 19.8 seconds for NFC
 and 30 seconds for USB. Only successful token use refreshes it, with a
@@ -703,7 +731,7 @@ assertion continuations and large-blob uploads.
   alwaysUv is enabled.
   The device verifies integrity before replacing the previous array.
 - To request hmac-secret support, set `MakeCredentialParams::hmac_secret`.
-  This declaration works without the feature. Encrypted exchanges require
+  Encrypted exchanges require
   `HmacSecretInput`, a key agreement session and one or two 32-byte salts.
   They work without a configured PIN. For hmac-secret-mc, include the
   declaration in the same request. For getAssertion, do not set `up: false`.

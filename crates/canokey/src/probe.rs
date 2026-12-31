@@ -1,13 +1,16 @@
-use crate::*;
-use canokey_protocol::{
+pub(crate) mod piv;
+use crate::compatibility::{
+    AlgorithmConfig, CompatibilityWarning, DeviceObservations, PivApplicationVersion, Support,
+};
+use crate::protocol::{
     operation::{
         engine::{Action, Machine},
         LogicalCommand, ResponseData,
     },
-    Phase,
+    ExpectedLength, Phase,
 };
-use compatibility::{
-    AlgorithmConfig, CompatibilityWarning, DeviceObservations, PivApplicationVersion, Support,
+use crate::{
+    admin, ConnectionMedium, DeviceProfile, Error, ErrorKind, Operation, OperationOptions,
 };
 /// Read-only discovery scope. Both modes select Admin and change applet state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -158,23 +161,23 @@ impl Machine<DeviceProfile> for Probe {
             4 => {
                 DeviceProfile::from_observations(self.observations.clone())?
                     .with_medium(self.medium)?;
-                piv::command::select()
+                piv::select()
             }
-            5 => piv::command::version(),
+            5 => piv::version(),
             6 => {
                 let profile = DeviceProfile::from_observations(self.observations.clone())?;
                 if profile.algorithm_config_read_support().support != Support::Supported {
                     return self.finish();
                 }
-                piv::command::algorithm_config()
+                piv::algorithm_config()
             }
             7 => return self.finish(),
             _ => return Err(Error::new(ErrorKind::ProtocolViolation)),
         };
         // SELECT is used before actual firmware is known; explicit short Le is
         // compatible with every audited release and prevents legacy empty 61 loops.
-        if command.le == canokey_protocol::ExpectedLength::Absent {
-            command.le = canokey_protocol::ExpectedLength::Exact(256);
+        if command.le == ExpectedLength::Absent {
+            command.le = ExpectedLength::Exact(256);
         }
         self.stage += 1;
         Ok(Action::Command(command))

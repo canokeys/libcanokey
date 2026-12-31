@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use canokey_compat::{
+use canokey::compatibility::{
     Algorithm, AlgorithmConfig, Capability, CompatibilityWarning, DeviceObservations,
     DeviceProfile, Evidence, FirmwareVersion, ManagementKeyAlgorithm, Support,
 };

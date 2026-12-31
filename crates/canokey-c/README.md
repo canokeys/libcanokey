@@ -1,7 +1,7 @@
 # canokey-c
 
 Experimental C ABI (version 0.1) for the CanoKey host protocol library. It
-exposes the `canokey` facade to C consumers through opaque caller-owned profile
+exposes the `canokey` Rust API to C consumers through opaque caller-owned profile
 and operation handles, query-size/copy getters, and caller-owned POD errors.
 The library performs no I/O: the caller owns the transport and feeds complete
 APDU exchanges to each operation.
@@ -24,7 +24,12 @@ against the header, and execute it.
 
 The default feature set is `piv`, `admin`, `oath`, and `openpgp`. Embedders
 that only need PIV can select the `piv` feature alone to drop the unrelated
-applet factories and erased-operation variants.
+applet factories and their optional dependencies. This build retains device
+probing and the PIV entry points.
+
+```sh
+cargo build -p canokey-c --no-default-features --features piv --locked
+```
 
 ## Integration
 

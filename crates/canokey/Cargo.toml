@@ -12,22 +12,75 @@ categories.workspace = true
 description = "Transport-free CanoKey host protocol library"
 readme = "README.md"
 
-[dependencies]
-canokey-protocol.workspace = true
-canokey-compat.workspace = true
-canokey-admin.workspace = true
-canokey-piv.workspace = true
-canokey-oath.workspace = true
-canokey-openpgp.workspace = true
-canokey-ndef.workspace = true
-canokey-ctap.workspace = true
-
-x509-info = { workspace = true, optional = true }
-
 [features]
+default = ["piv", "openpgp", "oath", "ctap"]
+piv = [
+    "dep:aes", "aes/zeroize", "dep:des", "dep:flate2",
+    "dep:k256", "dep:p256", "p256/arithmetic", "dep:p384", "dep:p521", "dep:sm2",
+    "dep:der", "dep:pkcs1", "dep:spki", "dep:subtle",
+]
+openpgp = ["dep:der", "dep:pkcs1", "dep:spki", "dep:subtle"]
+oath = ["dep:hmac", "dep:pbkdf2", "dep:sha1"]
+ctap = ["dep:aes", "dep:cbc", "dep:hkdf", "dep:hmac", "dep:p256", "p256/ecdh", "p256/sha256", "dep:sha2"]
+# Compatibility with applications that enabled ClientPIN explicitly before 0.3.
+clientpin = ["ctap"]
 x509 = ["dep:x509-info"]
 serde = ["x509", "x509-info/serde"]
-clientpin = ["canokey-ctap/clientpin"]
+
+[dependencies]
+aes = { version = "0.8", default-features = false, optional = true }
+cbc = { version = "0.1", default-features = false, features = ["block-padding"], optional = true }
+der = { version = "0.7", features = ["alloc", "derive", "oid"], optional = true }
+des = { version = "0.8", features = ["zeroize"], optional = true }
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"], optional = true }
+hkdf = { version = "0.12", default-features = false, optional = true }
+hmac = { version = "0.12", default-features = false, optional = true }
+k256 = { version = "0.13", default-features = false, features = ["arithmetic"], optional = true }
+p256 = { version = "0.13", default-features = false, optional = true }
+p384 = { version = "0.13", default-features = false, features = ["arithmetic"], optional = true }
+p521 = { version = "0.13", default-features = false, features = ["arithmetic"], optional = true }
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"], optional = true }
+pkcs1 = { version = "0.7", features = ["alloc"], optional = true }
+sha1 = { version = "0.10", default-features = false, optional = true }
+sha2 = { version = "0.10", default-features = false, optional = true }
+sm2 = { version = "0.13", default-features = false, features = ["arithmetic"], optional = true }
+spki = { version = "0.7", features = ["alloc"], optional = true }
+subtle = { version = "2.6", default-features = false, optional = true }
+thiserror = "2"
+x509-info = { version = "0.1.1", optional = true }
+zeroize = "1.8"
 
 [package.metadata.docs.rs]
 all-features = true
+
+[[example]]
+name = "batch"
+required-features = ["piv"]
+
+[[example]]
+name = "decapsulate"
+required-features = ["piv"]
+
+[[example]]
+name = "historical"
+required-features = ["openpgp", "oath"]
+
+[[example]]
+name = "oath"
+required-features = ["oath"]
+
+[[example]]
+name = "openpgp"
+required-features = ["openpgp"]
+
+[[example]]
+name = "read_certificate"
+required-features = ["piv"]
+
+[[example]]
+name = "sign_streaming"
+required-features = ["piv"]
+
+[[example]]
+name = "write_certificate"
+required-features = ["piv"]

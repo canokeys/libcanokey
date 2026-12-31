@@ -1,6 +1,6 @@
 //! Experimental C ABI to the CanoKey host protocol library.
 //!
-//! This crate exposes the `canokey` facade to C consumers: opaque caller-owned
+//! This crate exposes the `canokey` Rust API to C consumers: opaque caller-owned
 //! profile and operation handles, query-size/copy getters, and caller-owned POD
 //! errors. The ABI is experimental version 0.1 (see `cnk_abi_version`), which is
 //! independent of Rust crate and firmware versions.

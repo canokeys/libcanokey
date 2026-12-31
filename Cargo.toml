@@ -1,21 +1,9 @@
 [workspace]
 resolver = "2"
-members = [
-    "crates/canokey-protocol",
-    "crates/canokey-compat",
-    "crates/canokey-admin",
-    "crates/canokey-piv",
-    "crates/canokey-key",
-    "crates/canokey-openpgp",
-    "crates/canokey-oath",
-    "crates/canokey-ndef",
-    "crates/canokey-ctap",
-    "crates/canokey",
-    "crates/canokey-c",
-]
+members = ["crates/canokey", "crates/canokey-c"]
 
 [workspace.package]
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.85"
 authors = ["canokeys.org"]
@@ -24,18 +12,3 @@ homepage = "https://canokeys.org"
 repository = "https://github.com/canokeys/libcanokey"
 keywords = ["canokey", "smartcard", "fido2", "openpgp", "piv"]
 categories = ["authentication", "cryptography", "hardware-support"]
-
-[workspace.dependencies]
-zeroize = "1.8"
-thiserror = "2"
-canokey-protocol = { path = "crates/canokey-protocol", version = "0.2.1" }
-canokey-compat = { path = "crates/canokey-compat", version = "0.2.1" }
-canokey-admin = { path = "crates/canokey-admin", version = "0.2.1" }
-canokey-oath = { path = "crates/canokey-oath", version = "0.2.1" }
-canokey-ndef = { path = "crates/canokey-ndef", version = "0.2.1" }
-canokey-ctap = { path = "crates/canokey-ctap", version = "0.2.1", default-features = false }
-canokey-key = { path = "crates/canokey-key", version = "0.2.1" }
-canokey-openpgp = { path = "crates/canokey-openpgp", version = "0.2.1" }
-canokey-piv = { path = "crates/canokey-piv", version = "0.2.1" }
-canokey = { path = "crates/canokey", version = "0.2.1" }
-x509-info = "0.1.1"

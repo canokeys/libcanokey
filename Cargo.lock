@@ -97,125 +97,36 @@ dependencies = [
 
 [[package]]
 name = "canokey"
-version = "0.2.1"
-dependencies = [
- "canokey-admin",
- "canokey-compat",
- "canokey-ctap",
- "canokey-ndef",
- "canokey-oath",
- "canokey-openpgp",
- "canokey-piv",
- "canokey-protocol",
- "x509-info",
-]
-
-[[package]]
-name = "canokey-admin"
-version = "0.2.1"
-dependencies = [
- "canokey-compat",
- "canokey-protocol",
-]
-
-[[package]]
-name = "canokey-c"
-version = "0.2.1"
-dependencies = [
- "canokey",
-]
-
-[[package]]
-name = "canokey-compat"
-version = "0.2.1"
-dependencies = [
- "canokey-protocol",
-]
-
-[[package]]
-name = "canokey-ctap"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "aes",
- "canokey-compat",
- "canokey-protocol",
  "cbc",
- "hkdf",
- "hmac",
- "p256",
- "sha2",
- "zeroize",
-]
-
-[[package]]
-name = "canokey-key"
-version = "0.2.1"
-dependencies = [
- "canokey-compat",
- "canokey-protocol",
- "der 0.7.10",
- "pkcs1",
- "spki 0.7.3",
-]
-
-[[package]]
-name = "canokey-ndef"
-version = "0.2.1"
-dependencies = [
- "canokey-compat",
- "canokey-protocol",
-]
-
-[[package]]
-name = "canokey-oath"
-version = "0.2.1"
-dependencies = [
- "canokey-compat",
- "canokey-protocol",
- "hmac",
- "pbkdf2",
- "sha1",
- "zeroize",
-]
-
-[[package]]
-name = "canokey-openpgp"
-version = "0.2.1"
-dependencies = [
- "canokey-compat",
- "canokey-key",
- "canokey-protocol",
- "subtle",
-]
-
-[[package]]
-name = "canokey-piv"
-version = "0.2.1"
-dependencies = [
- "aes",
- "canokey-compat",
- "canokey-key",
- "canokey-protocol",
  "der 0.7.10",
  "des",
  "flate2",
+ "hkdf",
+ "hmac",
  "k256",
  "p256",
  "p384",
  "p521",
+ "pbkdf2",
  "pkcs1",
+ "sha1",
+ "sha2",
  "sm2",
  "spki 0.7.3",
  "subtle",
+ "thiserror",
+ "x509-info",
  "zeroize",
 ]
 
 [[package]]
-name = "canokey-protocol"
-version = "0.2.1"
+name = "canokey-c"
+version = "0.3.0"
 dependencies = [
- "thiserror",
- "zeroize",
+ "canokey",
 ]
 
 [[package]]

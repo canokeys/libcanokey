@@ -1,3 +1,9 @@
+#![cfg(all(
+    feature = "ctap",
+    feature = "piv",
+    feature = "openpgp",
+    feature = "oath"
+))]
 //! Cross-applet tests starting from the public, read-only Admin probe.
 use canokey::{
     admin::{self, Applet, ConfigurationPatch, Request},

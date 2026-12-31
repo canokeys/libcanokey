@@ -123,6 +123,7 @@ fn unknown_firmware_has_baseline_not_invented_capabilities() {
     assert_eq!(legacy.wire_id(Algorithm::EccP521), None);
     assert!(AlgorithmConfig::parse(&[1, 0xe0, 0xe0, 0x16, 0xe1, 0x53, 0x54]).is_err());
 }
+#[cfg(feature = "piv")]
 #[test]
 fn verify_owns_inputs_and_preserves_retry_error() {
     let p = profile("3.1.0");
@@ -141,6 +142,7 @@ fn verify_owns_inputs_and_preserves_retry_error() {
     assert!(op.command().is_err());
     assert!(!format!("{op:?}").contains("123456"));
 }
+#[cfg(feature = "piv")]
 #[test]
 fn query_pin_status_is_not_failed_authentication() {
     for (sw, retries, verified, blocked) in [
@@ -158,6 +160,7 @@ fn query_pin_status_is_not_failed_authentication() {
         assert_eq!(s.blocked, blocked);
     }
 }
+#[cfg(feature = "piv")]
 #[test]
 fn protected_object_read_has_no_select_after_verify() {
     let p = profile("3.1.0");
@@ -180,6 +183,7 @@ fn protected_object_read_has_no_select_after_verify() {
     exchange(&mut op, &[0, 0xc0, 0, 0, 2], &[0xbb, 0xcc, 0x90, 0]);
     assert_eq!(op.result().unwrap().as_bytes(), [0xaa, 0xbb, 0xcc]);
 }
+#[cfg(feature = "piv")]
 #[test]
 fn old_object_quirk_is_narrow() {
     let id = piv::ObjectId::from_bytes(&[0x5f, 0xc1, 2]).unwrap();
@@ -197,9 +201,10 @@ fn old_object_quirk_is_narrow() {
     }
 }
 
+#[cfg(feature = "piv")]
 #[test]
 fn pin_and_puk_mutations_preserve_secret_reference() {
-    use canokey_protocol::SecretReference;
+    use canokey::protocol::SecretReference;
     let p = profile("3.1.0");
     let mut op = piv::unblock_pin(
         &p,
@@ -238,6 +243,7 @@ fn optional_discovery_failure_overrides_version_inference() {
     );
 }
 
+#[cfg(feature = "piv")]
 #[test]
 fn certificate_read_owns_profile_and_authenticates_without_reselect() {
     let p = profile("3.1.0");
@@ -271,6 +277,7 @@ fn certificate_read_owns_profile_and_authenticates_without_reselect() {
     assert_eq!(cert.der(), &[0x30, 0]); // Container fixture, not a valid X.509 certificate.
 }
 
+#[cfg(feature = "piv")]
 #[test]
 fn certificate_missing_and_auth_failure_remain_errors() {
     for (response, kind) in [
@@ -292,6 +299,7 @@ fn certificate_missing_and_auth_failure_remain_errors() {
     }
 }
 
+#[cfg(feature = "piv")]
 #[test]
 fn reserved_extension_ids_cannot_change_private_operation_semantics() {
     for id in [0x0a, 0xff] {

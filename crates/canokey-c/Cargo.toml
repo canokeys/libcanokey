@@ -18,11 +18,11 @@ readme = "README.md"
 default = ["piv", "admin", "oath", "openpgp"]
 piv = []
 admin = []
-oath = []
-openpgp = []
+oath = ["canokey/oath"]
+openpgp = ["canokey/openpgp"]
 
 [dependencies]
-canokey.workspace = true
+canokey = { path = "../canokey", version = "0.3.0", default-features = false, features = ["piv"] }
 
 [lib]
 crate-type = ["cdylib", "staticlib", "rlib"]

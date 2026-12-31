@@ -8,19 +8,25 @@ responses. Your application sends each command and supplies the complete reply.
 
 ### Rust
 
-Requires Rust 1.85 or later. Add the `canokey` crate for device probing and
-the PIV, FIDO2, OpenPGP, OATH, Admin and NDEF APIs.
+Requires Rust 1.85 or later. Use the `canokey` package for all Rust APIs.
+To use this checkout from another project, point Cargo at its Rust crate.
 
 ```sh
-cargo add canokey@0.2.1
+cargo add canokey --path /path/to/libcanokey/crates/canokey
 ```
+
+Device probing, Admin, NDEF, compatibility rules and APDU/TLV codecs are
+always available. The default features add `piv`, `openpgp`, `oath` and
+`ctap` (including ClientPIN). To build with just the base and PIV, use
+`--no-default-features --features piv`. Certificate inspection and
+serialization are opt-in through `x509` and `serde`.
 
 ### C
 
-Build from the release source with Cargo. Include `canokey.h` and link
+Build from the repository root with Cargo. Include `canokey.h` and link
 against `canokey_c` from `target/release`. The C ABI is experimental and
-covers PIV, OpenPGP, OATH and Admin. [Release source](https://github.com/canokeys/libcanokey/releases/tag/v0.2.1)
-· [Header](crates/canokey-c/include/canokey.h)
+covers PIV, OpenPGP, OATH and Admin.
+[Header](crates/canokey-c/include/canokey.h)
 
 ```sh
 cargo build --release -p canokey-c --locked
@@ -66,15 +72,23 @@ can still have changed the card.
 | Applet | Operations |
 | --- | --- |
 | PIV | PIN/PUK, management authentication, keys and certificates, signing, RSA decryption, key agreement, ML-KEM decapsulation and F9 attestation-signer management |
-| FIDO2/CTAP | Authenticator info, credential creation, assertions, hmac-secret and U2F on older firmware. The `clientpin` feature adds ClientPIN, credential management, authenticator configuration and large blobs |
+| FIDO2/CTAP | Authenticator info, credential creation, assertions, hmac-secret, ClientPIN, credential management, authenticator configuration, large blobs and U2F on older firmware |
 | OpenPGP | Key generation/import, signing, deciphering, key agreement, password management and certificates |
 | OATH | HOTP and TOTP credentials, calculation and touch slots |
 | Admin | Device identity, PIN, NFC/NDEF configuration, PASS slots and applet resets |
 | NDEF | Capability container and message reads/writes |
 
-Enable `x509` to inspect certificates or `serde` to serialize the inspection
-results. Certificate trust and validity checks belong to the application.
-[Rust API](https://docs.rs/canokey/0.2.1/canokey/) · [Certificate inspection](https://docs.rs/x509-info/0.1.1/)
+Applications decide certificate trust and validity.
+[Certificate inspection](https://docs.rs/x509-info/0.1.1/)
+
+## Upgrading to 0.3
+
+The workspace now ships two packages, `canokey` for Rust and `canokey-c`
+for the C ABI. Existing imports such as `canokey::piv` keep their paths.
+If you used a standalone applet package, replace it with `canokey` and
+import its module, for example `canokey::oath`. See the
+[0.3 migration guide](docs/design/api-design.md#upgrading-to-03) for
+low-level imports, CTAP parameters and feature selection.
 
 ## Firmware changelog
 
