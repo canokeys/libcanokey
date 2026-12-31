@@ -58,7 +58,6 @@ impl MetadataDirectory {
         if data.len() > limit {
             return Err(Error::new(ErrorKind::LimitExceeded));
         }
-        let invalid = || Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing);
         if data.len() < 5
             || data[0..2] != [1, 1]
             || data[3] != 2

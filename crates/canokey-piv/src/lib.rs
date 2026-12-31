@@ -208,8 +208,8 @@ impl Puk {
         Ok(Self(secret(bytes)?))
     }
 }
-/// Portable classic Ed25519 message limit. For the firmware-specific limit
-/// use [`DeviceProfile::piv_classic_eddsa_limit`].
+/// Classic Ed25519 message limit on 3.1.x. Use
+/// [`DeviceProfile::piv_classic_eddsa_lengths`] for firmware-specific bounds.
 pub const MAX_ED25519_MESSAGE: usize = 512;
 /// Conservative full-message limit, including any SM2 identity bytes.
 /// Leaves room for the PIV envelope within the firmware's 16-bit input length.
@@ -352,6 +352,9 @@ fn unchanged() -> MutationResult {
 }
 fn require(profile: &DeviceProfile) -> Result<(), Error> {
     profile.capability(Capability::Piv).require()
+}
+fn invalid() -> Error {
+    Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing)
 }
 fn auth_error(sw: StatusWord, reference: SecretReference) -> Error {
     Error::status(sw, Phase::Authentication, Some(reference))
@@ -794,13 +797,11 @@ pub(crate) fn prepare_read_object_format<T: 'static>(
                 ..Default::default()
             },
         );
-        let tlv = reader
-            .next()?
-            .ok_or_else(|| Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing))?;
+        let tlv = reader.next()?.ok_or_else(invalid)?;
         if tlv.tag.value() != if id.0.value() == 0x7e { 0x7e } else { 0x53 }
             || reader.next()?.is_some()
         {
-            return Err(Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing));
+            return Err(invalid());
         }
         if preserve_container {
             parse(r.data)

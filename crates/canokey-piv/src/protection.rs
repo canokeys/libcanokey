@@ -1,12 +1,10 @@
 //! Host-managed PIV ADMIN DATA and PIN-protected PRINTED representations.
+use crate::invalid;
 use canokey_protocol::{
     tlv::{TlvLimits, TlvReader},
     Error, ErrorKind, Phase, SecretBytes,
 };
 
-fn invalid() -> Error {
-    Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing)
-}
 fn single(data: &[u8], expected: u32) -> Result<&[u8], Error> {
     let mut reader = TlvReader::new_ber(
         data,

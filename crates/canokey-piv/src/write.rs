@@ -15,7 +15,7 @@ pub enum ManagementTouchPolicy {
 pub(crate) fn mutation(response: ResponseData) -> Result<MutationResult, Error> {
     response.ensure_success(Phase::Command)?;
     if !response.data.is_empty() {
-        return Err(Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing));
+        return Err(invalid());
     }
     Ok(unchanged())
 }

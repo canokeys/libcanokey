@@ -67,7 +67,7 @@ fn profile_aware_ber_preserves_original_and_does_not_guess_missing_wrappers() {
 #[test]
 fn algorithm_information_retains_alternatives_and_has_independent_boundary() {
     let bytes = [0xc1, 1, 1, 0xc1, 1, 19, 0xee, 1, 42];
-    for v in ["1.6.1", "2.0.0", "3.0.1"] {
+    for v in ["1.6.1", "3.0.2"] {
         let info = AlgorithmInformation::parse_with_profile(&profile(v), &bytes, 128).unwrap();
         assert_eq!(info.fields.len(), 3);
         assert_eq!(info.fields[2].tag, 0xee);
@@ -75,7 +75,7 @@ fn algorithm_information_retains_alternatives_and_has_independent_boundary() {
     let mut wrapped = vec![0xfa, 0x82, 0, bytes.len() as u8];
     wrapped.extend(bytes);
     assert_eq!(
-        AlgorithmInformation::parse_with_profile(&profile("3.1.0"), &wrapped, 128)
+        AlgorithmInformation::parse_with_profile(&profile("3.0.3"), &wrapped, 128)
             .unwrap()
             .raw
             .as_bytes(),
@@ -216,20 +216,34 @@ fn old_derivation_extracts_x_coordinate_and_certificate_occurrence_is_stable() {
     }
 }
 #[test]
+fn short_ec_digest_requires_firmware_302() {
+    let sign = |v| {
+        operation(
+            &profile(v),
+            Request::Sign(Algorithm::EccP384, SecretBytes::new(vec![42; 32])),
+            Some(access(PasswordReference::Pw1Sign)),
+            Default::default(),
+        )
+    };
+    assert_eq!(
+        sign("3.0.1").unwrap_err().kind,
+        ErrorKind::UnsupportedFeature
+    );
+    let mut op = sign("3.0.2").unwrap();
+    op.start().unwrap();
+    op.advance(&[0x90, 0]).unwrap();
+    let mut meta = attrs("3.0.2", 0xc1, &[0x13, 0x2b, 0x81, 4, 0, 0x22]);
+    meta.extend([0x90, 0]);
+    op.advance(&meta).unwrap();
+    op.advance(&[0x90, 0]).unwrap();
+    assert_eq!(
+        &op.command().unwrap().as_bytes()[..5],
+        &[0, 0x2a, 0x9e, 0x9a, 32]
+    );
+}
+
+#[test]
 fn missing_features_and_terminated_state_are_not_conflated_with_baseline() {
-    for v in ["1.3", "1.5.2", "1.6.2", "2.0.0", "3.0.1"] {
-        assert_eq!(
-            operation(
-                &profile(v),
-                Request::Sign(Algorithm::EccP384, SecretBytes::new(vec![42; 32])),
-                Some(access(PasswordReference::Pw1Sign)),
-                Default::default()
-            )
-            .unwrap_err()
-            .kind,
-            ErrorKind::UnsupportedFeature
-        );
-    }
     assert_eq!(
         operation(
             &profile("1.3"),

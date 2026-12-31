@@ -22,11 +22,7 @@ pub(crate) fn single<T: 'static>(
 }
 fn version(response: &ResponseData) -> Result<[u8; 3], Error> {
     response.ensure_success(Phase::Command)?;
-    response
-        .data
-        .as_bytes()
-        .try_into()
-        .map_err(|_| Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing))
+    response.data.as_bytes().try_into().map_err(|_| invalid())
 }
 /// Read the selected PIV application's three-byte compatibility version.
 /// No profile, SELECT or authentication is inferred; callers choose this probe.
@@ -81,7 +77,7 @@ impl Machine<SecretBytes> for RandomMachine {
         } else {
             response.ensure_success(Phase::Command)?;
             if response.data.len() != self.pending {
-                return Err(Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing));
+                return Err(invalid());
             }
             self.bytes.extend(response.data.as_bytes());
             self.remaining -= self.pending;

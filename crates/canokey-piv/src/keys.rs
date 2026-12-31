@@ -228,11 +228,9 @@ fn generated(
             ..Default::default()
         },
     );
-    let field = reader
-        .next()?
-        .ok_or_else(|| Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing))?;
+    let field = reader.next()?.ok_or_else(invalid)?;
     if field.tag.value() != 0x7f49 || reader.next()?.is_some() {
-        return Err(Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing));
+        return Err(invalid());
     }
     PublicKey::from_tlv_with_key_tag(algorithm, field.value, limit, key_tag)
 }

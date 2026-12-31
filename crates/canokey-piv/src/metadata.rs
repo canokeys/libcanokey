@@ -195,7 +195,6 @@ pub(crate) fn decode_fields(
     limit: usize,
     key: bool,
 ) -> Result<MetadataFields, Error> {
-    let invalid = || Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing);
     let mut fields = MetadataFields {
         raw: SecretBytes::default(),
         algorithm_id: None,

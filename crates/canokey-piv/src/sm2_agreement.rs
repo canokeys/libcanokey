@@ -44,9 +44,6 @@ pub struct Sm2Agreement {
     /// peer authentication/key confirmation appropriate to the enclosing protocol.
     pub key: SecretBytes,
 }
-fn invalid() -> Error {
-    Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing)
-}
 fn point(bytes: &[u8]) -> bool {
     bytes.len() == 65 && bytes[0] == 4 && sm2::PublicKey::from_sec1_bytes(bytes).is_ok()
 }

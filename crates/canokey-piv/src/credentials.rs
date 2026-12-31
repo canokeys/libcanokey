@@ -72,7 +72,7 @@ pub fn credential(
     commands.push(super::request(command, Phase::Authentication, reference));
     super::make(profile, commands, options, move |response| {
         if !response.data.is_empty() {
-            return Err(Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing));
+            return Err(invalid());
         }
         if let Some(reference) = reference {
             super::require_auth(&response, reference)?;

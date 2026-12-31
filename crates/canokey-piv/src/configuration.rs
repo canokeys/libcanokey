@@ -130,8 +130,7 @@ pub(crate) fn prepare_read_name(
         options,
         |r| {
             r.ensure_success(Phase::Command)?;
-            ContainerName::from_utf16le(r.data.as_bytes())
-                .map_err(|_| Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing))
+            ContainerName::from_utf16le(r.data.as_bytes()).map_err(|_| invalid())
         },
     )
 }
@@ -314,7 +313,7 @@ pub(crate) fn prepare_attest(
     access::prepare(command, options, |r| {
         r.ensure_success(Phase::Command)?;
         if r.data.is_empty() {
-            return Err(Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing));
+            return Err(invalid());
         }
         Ok(r.data)
     })

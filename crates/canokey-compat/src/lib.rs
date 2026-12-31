@@ -188,13 +188,13 @@ pub enum Capability {
     OpenPgpWrappedData,
     /// OpenPGP algorithm information FA exists from 1.6.1.
     OpenPgpAlgorithmInformation,
-    /// OpenPGP FA has its outer tag from 3.1.
+    /// OpenPGP FA has its outer tag from 3.0.3.
     OpenPgpWrappedAlgorithmInformation,
     /// Standard OpenPGP UIF objects and touch cache from 1.5.2.
     OpenPgpUif,
     /// OpenPGP configurable retries, resetting passwords, from 3.1.
     OpenPgpRetryReset,
-    /// OpenPGP signs digests shorter than the curve width from 3.1.
+    /// OpenPGP accepts short ECDSA digests from 3.0.2.
     OpenPgpShortDigest,
     /// OpenPGP returns a bare ECDH secret rather than a point from 1.5.2.
     OpenPgpBareAgreement,
@@ -677,40 +677,32 @@ impl DeviceProfile {
             | Capability::TouchPolicy
             | Capability::OathSetDefault
             | Capability::WebAuthn
-            | Capability::Ndef => return self.firmware_range((1, 3, 0), (3, 1, 0)),
-            Capability::PivReset => return self.firmware_range((1, 3, 0), (3, 1, 0)),
+            | Capability::Ndef
+            | Capability::PivReset
+            | Capability::ObjectWrites
+            | Capability::ObjectWriteChaining
+            | Capability::Oath
+            | Capability::OpenPgp
+            | Capability::Admin => return self.firmware_range((1, 3, 0), (3, 1, 0)),
             Capability::PivSelectResetsAuthentication => {
                 return self.firmware_range((2, 0, 0), (3, 0, 3))
             }
-            Capability::ObjectWrites => return self.firmware_range((1, 3, 0), (3, 1, 0)),
-            Capability::ObjectWriteChaining => return self.firmware_range((1, 3, 0), (3, 1, 0)),
-            Capability::Oath => return self.firmware_range((1, 3, 0), (3, 1, 0)),
             Capability::OathLegacy => return self.firmware_range((1, 3, 0), (1, 3, 0)),
-            Capability::OathModern => return self.firmware_range((1, 5, 2), (3, 1, 0)),
-            Capability::OathFullResponse | Capability::OathRenameCollisionCheck => {
-                return self.firmware_range((2, 0, 0), (3, 1, 0))
-            }
-            Capability::OathReliablePagination => return self.firmware_range((3, 0, 1), (3, 1, 0)),
-            Capability::OathSetDefaultSlots => return self.firmware_range((3, 0, 0), (3, 1, 0)),
-            Capability::OathSerial
-            | Capability::AdminKeymap
-            | Capability::OathChallengeResponse => {
-                return self.firmware_range((3, 1, 0), (3, 1, 0))
-            }
-            Capability::OpenPgp => return self.firmware_range((1, 3, 0), (3, 1, 0)),
-            Capability::OpenPgpWrappedData => return self.firmware_range((2, 0, 0), (3, 1, 0)),
+            Capability::OathModern
+            | Capability::OpenPgpUif
+            | Capability::OpenPgpBareAgreement
+            | Capability::AdminNdef
+            | Capability::AdminWebUsb
+            | Capability::AdminNdefWebUsb => return self.firmware_range((1, 5, 2), (3, 1, 0)),
+            Capability::OathFullResponse
+            | Capability::OathRenameCollisionCheck
+            | Capability::OpenPgpWrappedData => return self.firmware_range((2, 0, 0), (3, 1, 0)),
             Capability::OpenPgpAlgorithmInformation | Capability::OpenPgpPublicKeyLengthFix => {
                 return self.firmware_range((1, 6, 1), (3, 1, 0))
             }
-            Capability::OpenPgpUif | Capability::OpenPgpBareAgreement => {
-                return self.firmware_range((1, 5, 2), (3, 1, 0))
-            }
-            Capability::OpenPgpRetryReset
-            | Capability::OpenPgpWrappedAlgorithmInformation
-            | Capability::OpenPgpShortDigest => return self.firmware_range((3, 1, 0), (3, 1, 0)),
-            Capability::Admin => return self.firmware_range((1, 3, 0), (3, 1, 0)),
-            Capability::AdminNdef | Capability::AdminWebUsb | Capability::AdminNdefWebUsb => {
-                return self.firmware_range((1, 5, 2), (3, 1, 0))
+            Capability::OpenPgpShortDigest => return self.firmware_range((3, 0, 2), (3, 1, 0)),
+            Capability::OpenPgpWrappedAlgorithmInformation => {
+                return self.firmware_range((3, 0, 3), (3, 1, 0))
             }
             Capability::AdminKeyboard => return self.firmware_range((1, 3, 0), (2, 0, 1)),
             Capability::AdminKeyboardReturn => return self.firmware_range((1, 6, 2), (2, 0, 1)),
@@ -720,21 +712,26 @@ impl DeviceProfile {
             Capability::AdminLegacyOpenPgpTouch => {
                 return self.firmware_range((1, 3, 0), (1, 3, 0))
             }
-            Capability::AdminCtapReset
+            Capability::OathSetDefaultSlots
+            | Capability::AdminCtapReset
             | Capability::AdminPassReset
             | Capability::AdminCtapPassReset
             | Capability::AdminNfc
             | Capability::AdminSm2
             | Capability::AdminPassConfig => return self.firmware_range((3, 0, 0), (3, 1, 0)),
-            Capability::AdminPublicNfcStatus => return self.firmware_range((3, 0, 1), (3, 1, 0)),
-            Capability::AdminLegacySm2 => return self.firmware_range((3, 0, 0), (3, 0, 3)),
-            Capability::PivProtectedAlgorithmConfigRead => {
+            Capability::AdminPublicNfcStatus | Capability::OathReliablePagination => {
+                return self.firmware_range((3, 0, 1), (3, 1, 0))
+            }
+            Capability::AdminLegacySm2 | Capability::PivProtectedAlgorithmConfigRead => {
                 return self.firmware_range((3, 0, 0), (3, 0, 3))
             }
-            Capability::AdminPublicConfiguration | Capability::AdminExtendedConfiguration => {
-                return self.firmware_range((3, 1, 0), (3, 1, 0))
-            }
-            Capability::CertificateDeletion
+            Capability::AdminPublicConfiguration
+            | Capability::AdminExtendedConfiguration
+            | Capability::AdminKeymap
+            | Capability::OathSerial
+            | Capability::OathChallengeResponse
+            | Capability::OpenPgpRetryReset
+            | Capability::CertificateDeletion
             | Capability::MetadataDirectory
             | Capability::ContainerNames
             | Capability::KeyMoveDelete
@@ -996,14 +993,26 @@ impl DeviceProfile {
         }
     }
 
-    /// Maximum classic EdDSA message size in bytes, excluding the GA template.
+    /// Valid classic PIV EdDSA message sizes in bytes, excluding the GA template.
+    /// Firmware 3.0.2 passes a fixed 32-byte length to the Ed25519 signer.
     /// Algorithm availability is checked separately.
-    pub fn piv_classic_eddsa_limit(&self) -> usize {
-        if self.is_4_0_series() {
-            544
-        } else {
-            512
+    pub fn piv_classic_eddsa_lengths(&self) -> std::ops::RangeInclusive<usize> {
+        match self
+            .info
+            .firmware
+            .as_ref()
+            .map(FirmwareVersion::compatibility_base)
+        {
+            Some((3, 0, 2)) => 32..=32,
+            _ if self.is_4_0_series() => 1..=544,
+            _ => 1..=512,
         }
+    }
+
+    /// Maximum classic EdDSA message size. See [`Self::piv_classic_eddsa_lengths`]
+    /// for the minimum on firmware 3.0.2.
+    pub fn piv_classic_eddsa_limit(&self) -> usize {
+        *self.piv_classic_eddsa_lengths().end()
     }
 
     /// Whether PIV uses the 4.0.x PQC APDU field tags and ML-DSA input modes.
@@ -1148,9 +1157,12 @@ impl DeviceProfile {
         Ok(())
     }
     /// Whether the evidenced PIV framing requires short APDUs even when the
-    /// transport accepts extended commands. Firmware 4.0.x requires short framing.
+    /// transport accepts extended commands. Firmware 3.1.x and 4.0.x require short framing.
     pub fn piv_requires_short_apdus(&self) -> bool {
-        self.is_4_0_series()
+        self.info
+            .firmware
+            .as_ref()
+            .is_some_and(|v| v.compatibility_base() == (3, 1, 0))
     }
     /// Return whether the recognized 2.0.x and 3.0.x firmware requires a single
     /// GENERAL AUTHENTICATE command APDU. These versions allow short command

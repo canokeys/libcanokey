@@ -182,9 +182,9 @@ See [PIV key and response sizes](docs/design/api-design.md#authentication-and-pi
 
 - **3.0.3** fixed the PIV Ed25519 input length regression in 3.0.2 and
   wrapped OpenPGP algorithm information in `FA`.
-- **3.0.2** added left padding for short OpenPGP ECDSA digests. The
-  [library's OpenPGP rules](docs/design/api-design.md#historical-openpgp-formats)
-  enable both short digests and wrapped `FA` from 3.1.
+- **3.0.2** added left padding for short OpenPGP ECDSA digests.
+  PIV Ed25519 on this release signs exactly 32 bytes. The library rejects
+  other lengths before sending any command.
 - **3.0.1** fixed missing OATH pagination entries and a PIV Ed25519 signing
   defect. Reading NFC status no longer required the Admin PIN.
 - **3.0.0** introduced the seven-byte PIV algorithm map, two PASS slots,

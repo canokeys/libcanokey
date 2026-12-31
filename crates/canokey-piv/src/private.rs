@@ -113,9 +113,6 @@ impl Signature {
         })
     }
 }
-fn invalid() -> Error {
-    Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing)
-}
 fn ec_signature(data: &[u8], width: usize) -> Result<EcSignature, Error> {
     let value = EcSignature::from_der(data).map_err(|_| invalid())?;
     for n in [&value.r, &value.s] {
@@ -195,6 +192,7 @@ fn reply(response: ResponseData, limit: usize) -> Result<SecretBytes, Error> {
 ///
 /// # Errors
 /// Input/algorithm mismatch, unsupported key evidence and limits fail before SELECT.
+/// Firmware 3.0.2 requires exactly 32 bytes for Ed25519.
 /// ML-DSA signing modes are not enabled by this classic signing factory. Malformed
 /// signatures and card status failures propagate, without repeating PIN-always use.
 pub fn sign(
@@ -263,10 +261,12 @@ pub(crate) fn prepare_sign(
         SignInput::Digest(bytes) if curve_len(algorithm).is_some() => {
             digest(algorithm, bytes.as_bytes())?
         }
-        SignInput::Message(bytes)
-            if matches!(algorithm, Algorithm::Ed25519 | Algorithm::Ed448) && !bytes.is_empty() =>
-        {
-            if bytes.len() > profile.piv_classic_eddsa_limit() {
+        SignInput::Message(bytes) if matches!(algorithm, Algorithm::Ed25519 | Algorithm::Ed448) => {
+            let lengths = profile.piv_classic_eddsa_lengths();
+            if bytes.len() < *lengths.start() {
+                return Err(Error::new(ErrorKind::InvalidArgument));
+            }
+            if bytes.len() > *lengths.end() {
                 return Err(Error::new(ErrorKind::LimitExceeded));
             }
             bytes

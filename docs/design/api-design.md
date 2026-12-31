@@ -264,9 +264,12 @@ before field 81, or field 88 with a 64-byte external FIPS 204 message
 representative. The request starts with empty field 82 and the signature
 returns in field 82.
 Randomized Ed25519 and Ed448 use selector FF. On 4.0.x the classic modes
-accept 1–544 message bytes. Earlier Ed25519 support retains a 512-byte
-limit. Use `piv_classic_eddsa_limit()` or the C `max_ed25519_message` field
-for the profile limit. Both Ed448 modes return a 114-byte signature.
+accept 1–544 message bytes. Earlier Ed25519 support accepts 1–512 bytes,
+except on 3.0.2, which signs exactly 32 bytes regardless of input length.
+The library rejects shorter and longer messages on that release.
+Use `piv_classic_eddsa_lengths()` for the range. The C field
+`max_ed25519_message` reports its upper bound. Both Ed448 modes return a
+114-byte signature.
 SM2 accepts an optional 1..32 byte identity and always starts a chain.
 Firmware TLV lengths bound the body to 65535 bytes in addition to host budgets.
 
@@ -539,15 +542,14 @@ identity/trust validation. Current firmware has no KDF DO/configuration implemen
 
 Objects 65/6E/7A return their contents before 2.0 and wrapped objects from 2.0.
 Algorithm information is absent before 1.6.1, bare through 3.0.2 and wrapped
-in FA from 3.0.3. The library expects the wrapper from 3.1. On 3.0.3,
-`parse_with_profile` and `data_object_contents` reject the unexpected wrapper.
-`ReadData` preserves the original bytes. OpenPGP accepts definite BER,
-including fixed-width lengths. Other TLV readers keep their strict default.
+in FA from 3.0.3. `parse_with_profile` and `data_object_contents` use
+the reported firmware to select the layout. `ReadData` preserves the
+original bytes. OpenPGP accepts definite BER, including fixed-width lengths.
+Other TLV readers keep their strict default.
 
 Key operations read current attributes in 6E even when FA is unavailable.
 Pre-2.0 RSA generation accepts only 2048 bits. P-521 requires 3.1.
-Firmware 3.0.2 and 3.0.3 can left-pad short ECDSA digests, but the library
-requires full-width input until 3.1. UIF starts at 1.5.2 and retry reset at 3.1.
+Short ECDSA digests are left-padded from 3.0.2. UIF starts at 1.5.2 and retry reset at 3.1.
 Old Ed/X public-key responses have one extraneous trailing byte until 1.6.1;
 only that exact evidenced layout is normalized. On 1.3, short-Weierstrass ECDH
 returns a point; Derive extracts its fixed-width X coordinate as the shared secret.

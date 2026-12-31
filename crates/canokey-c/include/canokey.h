@@ -177,6 +177,7 @@ enum { CNK_PIV_FEATURE_KEY_MOVE_DELETE=1, CNK_PIV_FEATURE_RETRY_RESET=2,
        CNK_PIV_FEATURE_RANDOM=64 };
 typedef struct {
     uint32_t struct_size,algorithms,unknown_algorithms,features,unknown_features;
+    /* Firmware 3.0.2 requires exactly 32 bytes for classic Ed25519. */
     uint32_t max_ed25519_message,max_streaming_message;
 } cnk_piv_capabilities_v1;
 /* Algorithm masks use 1 << CNK_ALGORITHM_*. This reads the supplied profile only. */

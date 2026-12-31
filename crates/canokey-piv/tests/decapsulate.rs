@@ -104,12 +104,15 @@ fn operation() -> Operation<SecretBytes> {
 #[test]
 fn decapsulation_owns_inputs_and_does_not_apply_x25519_zero_rejection() {
     let p = profile("3.1.0");
+    let mut options = OperationOptions::default();
+    options.exchange.allow_extended = true;
+    options.exchange.max_command_bytes = 2048;
     let mut op = decapsulate(
         &p,
         Slot::KeyManagement,
         SecretBytes::new(vec![0x42; 1088]),
         Access::Pin(Pin::from_bytes(b"123456").unwrap()),
-        Default::default(),
+        options,
     )
     .unwrap();
     drop(p);

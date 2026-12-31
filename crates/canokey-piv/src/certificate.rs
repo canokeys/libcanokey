@@ -1,4 +1,5 @@
 //! PIV certificate containers (70 certificate, 71 information, FE LRC).
+use crate::invalid;
 use canokey_protocol::{
     tlv::{TlvLimits, TlvReader},
     Error, ErrorKind, Phase, SecretBytes,
@@ -45,7 +46,6 @@ impl Certificate {
     /// # Ok::<(), canokey_protocol::Error>(())
     /// ```
     pub fn from_object(data: &[u8], max_bytes: usize) -> Result<Self, Error> {
-        let invalid = || Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing);
         let limit = || Error::new(ErrorKind::LimitExceeded).at(Phase::Parsing);
         if data.len() > max_bytes {
             return Err(limit());

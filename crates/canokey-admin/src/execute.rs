@@ -162,11 +162,6 @@ pub fn operation_with_access(
         _ => {}
     }
     profile.capability(Capability::Admin).require()?;
-    // PASS configuration reads (INS 43) are unconditionally protected: the
-    // firmware `pin.is_validated` gate has covered INS 43/44 since their
-    // introduction in 3.0.0 (2.0.1 admin.c predates the commands entirely, so
-    // the AdminPassConfig gate above rejects them there), so a bare read would
-    // fail on-card with 6982.
     let protected_read = matches!(
         request,
         Request::PassSlots

@@ -233,6 +233,30 @@ fn legacy_rsa_fallback_uses_one_extended_command_and_keeps_the_card_error() {
 }
 
 #[test]
+fn firmware_302_ed25519_signs_only_the_exact_message_width() {
+    let p = profile("3.0.2");
+    let sign = |len| {
+        sign_with_legacy_defaults(
+            &p,
+            Slot::Signature,
+            Algorithm::Ed25519,
+            SignInput::Message(SecretBytes::new(vec![42; len])),
+            Access::None,
+            Default::default(),
+        )
+    };
+    assert_eq!(sign(31).unwrap_err().kind, ErrorKind::InvalidArgument);
+    assert_eq!(sign(33).unwrap_err().kind, ErrorKind::LimitExceeded);
+    let mut op = sign(32).unwrap();
+    op.start().unwrap();
+    op.advance(&[0x90, 0]).unwrap();
+    assert_eq!(
+        &op.command().unwrap().as_bytes()[..11],
+        &[0, 0x87, 0xe0, 0x9c, 38, 0x7c, 36, 0x82, 0, 0x81, 32]
+    );
+}
+
+#[test]
 fn legacy_ed25519_fallback_preserves_firmware_gates_and_observed_ids() {
     let algorithm = Algorithm::Ed25519;
     let message = || SignInput::Message(SecretBytes::new(b"message".to_vec()));
