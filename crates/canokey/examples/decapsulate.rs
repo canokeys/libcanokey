@@ -1,28 +1,10 @@
 //! Offline ML-KEM-768 decapsulation: caller-owned profile, operation and transport.
-#[allow(dead_code)]
 mod support;
-use canokey::{piv, probe_device, SecretBytes};
-use support::{execute, AppResult, Card};
+use canokey::{piv, SecretBytes};
+use support::{execute, AppResult};
 
 fn main() -> AppResult<()> {
-    // Probe the synthetic device, including its configurable ML-KEM wire ID (57).
-    let mut card = Card::new(&[
-        (&[0, 0xa4, 4, 0, 5, 0xf0, 0, 0, 0, 0, 0], &[0x90, 0]),
-        (&[0, 0x31, 0, 0, 0], b"3.1.0\x90\x00"),
-        (&[0, 0x31, 1, 0, 0], &[0x6d, 0]),
-        (&[0, 0x32, 0, 0, 0], &[0x6d, 0]),
-        (&[0, 0xa4, 4, 0, 5, 0xa0, 0, 0, 3, 8, 0], &[0x90, 0]),
-        (&[0, 0xfd, 0, 0, 0], &[5, 7, 0, 0x90, 0]),
-        (
-            &[0, 0xee, 1, 0, 0],
-            &[
-                1, 0xe0, 5, 0x16, 0xe1, 0x53, 0x54, 0x55, 0x56, 0x57, 0x90, 0,
-            ],
-        ),
-    ]);
-    let profile = execute(&mut card, probe_device(Default::default())?)?;
-    card.finish()?;
-
+    let profile = support::probe()?;
     // Fixture only: production ciphertext comes from the caller's encapsulation.
     let operation = piv::decapsulate(
         &profile,
@@ -42,7 +24,7 @@ fn main() -> AppResult<()> {
             vec![0x90, 0],
         ),
     ];
-    let mut template = vec![0x7c, 0x82, 4, 0x46, 0x82, 0, 0x81, 0x82, 4, 0x40];
+    let mut template = vec![0x7c, 0x82, 4, 0x46, 0x82, 0, 0x86, 0x82, 4, 0x40];
     template.extend([0x42; 1088]);
     let mut response = vec![0x7c, 34, 0x82, 32];
     response.extend([0x73; 32]);
@@ -53,7 +35,7 @@ fn main() -> AppResult<()> {
         let mut command = vec![
             if last { 0 } else { 0x10 },
             0x87,
-            0x57,
+            0xe6,
             0x9d,
             chunk.len() as u8,
         ];
@@ -71,10 +53,9 @@ fn main() -> AppResult<()> {
         .iter()
         .map(|(c, r)| (c.as_slice(), r.as_slice()))
         .collect::<Vec<_>>();
-    let mut card = Card::new(&slices);
-    let secret = execute(&mut card, operation)?;
+    let secret = execute(operation, &slices)?;
     // Apply the application's KDF/key confirmation here; never print secret bytes.
     println!("shared secret: {} bytes", secret.len());
     drop(secret);
-    card.finish()
+    Ok(())
 }

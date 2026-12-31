@@ -210,40 +210,19 @@ fn cbor_debug_redacts_byte_strings() {
 // -------------------------------------------------------------- status ----
 
 #[test]
-fn status_code_table_boundaries() {
-    assert_eq!(
-        CtapStatus::SUCCESS.code(),
-        Some(CtapErrorCode::Ctap1ErrSuccess)
-    );
-    assert_eq!(
-        CtapStatus::from_raw(0x40).code(),
-        Some(CtapErrorCode::Ctap2ErrUnauthorizedPermission)
-    );
-    assert_eq!(
-        CtapStatus::from_raw(0x7f).code(),
-        Some(CtapErrorCode::Ctap1ErrOther)
-    );
-    // Extension and vendor ranges keep their low nibble.
-    assert_eq!(
-        CtapStatus::from_raw(0xe0).code(),
-        Some(CtapErrorCode::Extension(0))
-    );
-    assert_eq!(
-        CtapStatus::from_raw(0xef).code(),
-        Some(CtapErrorCode::Extension(15))
-    );
-    assert_eq!(
-        CtapStatus::from_raw(0xf0).code(),
-        Some(CtapErrorCode::Vendor(0))
-    );
-    assert_eq!(
-        CtapStatus::from_raw(0xff).code(),
-        Some(CtapErrorCode::Vendor(15))
-    );
-}
-
-#[test]
-fn status_code_round_trips_lossless() {
+fn status_codes_preserve_standard_and_vendor_values() {
+    use CtapErrorCode::*;
+    for (byte, expected) in [
+        (0, Ctap1ErrSuccess),
+        (0x40, Ctap2ErrUnauthorizedPermission),
+        (0x7f, Ctap1ErrOther),
+        (0xe0, Extension(0)),
+        (0xef, Extension(15)),
+        (0xf0, Vendor(0)),
+        (0xff, Vendor(15)),
+    ] {
+        assert_eq!(CtapStatus::from_raw(byte).code(), Some(expected));
+    }
     for byte in 0u8..=0xff {
         let unassigned = matches!(
             byte,

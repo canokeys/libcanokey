@@ -22,10 +22,12 @@ against the header, and execute it.
 
 ## Feature flags
 
-The default feature set is `piv`, `admin`, `oath`, and `openpgp`. Embedders
-that only need PIV can select the `piv` feature alone to drop the unrelated
-applet factories and their optional dependencies. This build retains device
-probing and the PIV entry points.
+The default build exports PIV, Admin, OATH and OpenPGP. Device probing
+and PIV are always available. With defaults disabled, enable `admin`,
+`oath` or `openpgp` to add their entry points. The common header declares
+all functions, so link a build that includes every applet you use.
+
+Build a PIV-only library with this command.
 
 ```sh
 cargo build -p canokey-c --no-default-features --features piv --locked
@@ -33,8 +35,7 @@ cargo build -p canokey-c --no-default-features --features piv --locked
 
 ## Integration
 
-See `docs/guides/pkcs11-integration.md` for guidance on embedding this ABI in a
-larger module: executor loops, error mapping, and the split of session state
-between the application and the library.
+The [PKCS#11 guide](https://github.com/canokeys/libcanokey/blob/main/docs/guides/pkcs11-integration.md)
+covers transaction ownership, signing and error mapping.
 
 License: Apache-2.0

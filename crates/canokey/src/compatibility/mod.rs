@@ -33,7 +33,8 @@ impl FirmwareVersion {
     /// assert_eq!(version.suffix.as_deref(), Some("-dev"));
     /// ```
     pub fn parse(text: &str) -> Option<Self> {
-        let text = text.trim().strip_prefix('v').unwrap_or(text.trim());
+        let text = text.trim();
+        let text = text.strip_prefix('v').unwrap_or(text);
         let at = text.find(['-', '+']).unwrap_or(text.len());
         let (numbers, suffix) = text.split_at(at);
         if !suffix.is_empty()
@@ -212,7 +213,7 @@ pub enum Capability {
     AdminKeyboardReturn,
     /// Admin PIV extension enable switch in 2.x (40/07); not PIV EE.
     AdminLegacyPivExtensions,
-    /// Admin 09 configures OpenPGP touch on 1.3; it resets CTAP on 3.x.
+    /// Admin 09 configures OpenPGP touch on 1.3 and resets CTAP from 3.0.
     AdminLegacyOpenPgpTouch,
     /// Compatibility query requiring both AdminCtapReset and AdminPassReset.
     AdminCtapPassReset,
@@ -283,7 +284,7 @@ pub enum AdminConfigurationLayout {
     KeyboardReturn,
     /// 3.0.x: six bytes; bytes 1 and 5 are reserved.
     Reserved,
-    /// 3.1: six bytes; byte 5 is the applet feature mask.
+    /// On 3.1.x and 4.0.x, byte 5 of the six-byte response is the applet feature mask.
     Features,
 }
 /// Management-key block algorithm, separate from asymmetric key algorithms.

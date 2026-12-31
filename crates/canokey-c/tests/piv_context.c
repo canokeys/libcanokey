@@ -1,28 +1,5 @@
-#include "canokey.h"
-#include <assert.h>
-#include <string.h>
+#include "support.h"
 
-static cnk_profile_t *profile(uint8_t major, uint8_t minor, const uint8_t *config,
-                              size_t config_size) {
-  const uint8_t fw[] = {major, '.', minor, '.', '0', 0x90, 0};
-  cnk_operation_t *probe = NULL;
-  uint32_t step = 0;
-  assert(cnk_probe_device_new(CNK_PROBE_PIV, NULL, &probe, NULL) == CNK_OK);
-  assert(cnk_operation_start(probe, &step, NULL) == CNK_OK);
-  const uint8_t ok[] = {0x90, 0}, absent[] = {0x6d, 0};
-  const uint8_t version[] = {5, 7, 0, 0x90, 0};
-  const uint8_t *responses[] = {ok, fw, absent, absent, ok, version, config};
-  const size_t sizes[] = {sizeof(ok),     sizeof(fw), sizeof(absent),
-                          sizeof(absent), sizeof(ok), sizeof(version),
-                          config_size};
-  for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++)
-    assert(cnk_operation_advance(probe, responses[i], sizes[i], &step, NULL) ==
-           CNK_OK);
-  cnk_profile_t *result = NULL;
-  assert(cnk_operation_take_profile(probe, &result) == CNK_OK);
-  cnk_operation_free(probe);
-  return result;
-}
 int main(void) {
   const uint8_t missing_flags[] = {0x53, 4, 0x80, 2, 0x82, 0};
   uint32_t flags = 0xfeed;
@@ -34,7 +11,7 @@ int main(void) {
          policy_error.phase == CNK_PHASE_PARSING);
   const uint8_t config[] = {1,    0xe0, 0xd1, 0x16, 0xe1, 0x53,
                             0x54, 0x55, 0x56, 0x57, 0x90, 0};
-  cnk_profile_t *p = profile('3', '1', config, sizeof(config));
+  cnk_profile_t *p = probe_with_config(FW_3_1, config, sizeof(config));
   uint32_t version[3] = {99, 99, 99}, serial = 99;
   assert(cnk_profile_firmware_version(p, version) == CNK_OK &&
          version[0] == 3 && version[1] == 1 && version[2] == 0);
@@ -72,7 +49,7 @@ int main(void) {
          CNK_INVALID_ARGUMENT);
   const uint8_t disabled[] = {0, 0xe0, 5, 0x16, 0xe1, 0x53, 0x15, 0x54, 0xe3,
                               0xe6, 0xe2, 0xe5, 0xe8, 0xe9, 0xe4, 0xe7, 0x90, 0};
-  cnk_profile_t *modern = profile('4', '0', disabled, sizeof(disabled));
+  cnk_profile_t *modern = probe_with_config(FW_4_0, disabled, sizeof(disabled));
   assert(cnk_profile_piv_algorithm_from_wire(modern, 0xe8, &semantic) == CNK_OK &&
          semantic == CNK_ALGORITHM_ED448);
   assert(cnk_profile_piv_require_algorithm(modern, semantic, &admission) ==
@@ -143,7 +120,6 @@ int main(void) {
   assert(cnk_operation_command(op, command, &n) == CNK_OK &&
          n == sizeof(expected));
   assert(memcmp(command, expected, n) == 0);
-  const uint8_t ok[] = {0x90, 0};
   assert(cnk_operation_advance(op, ok, sizeof(ok), &step, &error) == CNK_OK &&
          step == CNK_STEP_DONE);
   cnk_operation_free(op);

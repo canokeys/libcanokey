@@ -62,10 +62,6 @@ name = "decapsulate"
 required-features = ["piv"]
 
 [[example]]
-name = "historical"
-required-features = ["openpgp", "oath"]
-
-[[example]]
 name = "oath"
 required-features = ["oath"]
 

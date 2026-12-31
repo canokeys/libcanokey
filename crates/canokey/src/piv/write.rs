@@ -133,7 +133,7 @@ pub(super) fn prepare_write_certificate(
 }
 
 /// Remove a certificate using the evidenced empty 53 container, retaining its key.
-/// Requires 3.1.0 certificate-deletion support and explicit management access.
+/// Requires certificate-deletion support from firmware 3.1 and explicit management access.
 /// Legacy firmware is rejected before SELECT: storing an empty container there
 /// does not establish certificate removal. No key-deletion command is emitted.
 /// Card errors, partial writes and cache invalidation follow [`write_object`].

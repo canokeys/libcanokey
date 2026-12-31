@@ -8,6 +8,7 @@
 __pycache__/
 *.py[cod]
 # Machine-local configuration and editor state.
+/AGENTS.md
 .env
 .env.*
 !.env.example

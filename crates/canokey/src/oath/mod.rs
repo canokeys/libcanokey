@@ -17,7 +17,7 @@
 //!
 //! // Synthetic observations for an offline transcript, not a hardware probe.
 //! let profile =
-//!     DeviceProfile::from_observations(DeviceObservations::new(b"3.1.0".to_vec()))?;
+//!     DeviceProfile::from_observations(DeviceObservations::new(b"4.0.0".to_vec()))?;
 //! let mut op = operation(
 //!     &profile,
 //!     Request::Calculate {
@@ -39,7 +39,7 @@
 //!     op.command()?.as_bytes(),
 //!     &[0, 0xa4, 4, 0, 7, 0xa0, 0, 0, 5, 0x27, 0x21, 1]
 //! );
-//! op.advance(&[0x79, 3, 6, 0, 0, 0x71, 8, 1, 2, 3, 4, 5, 6, 7, 8, 0x90, 0])?;
+//! op.advance(&[0x79, 3, 6, 1, 0, 0x71, 8, 1, 2, 3, 4, 5, 6, 7, 8, 0x90, 0])?;
 //!
 //! // CALCULATE for credential "test" with the time-step challenge.
 //! assert_eq!(

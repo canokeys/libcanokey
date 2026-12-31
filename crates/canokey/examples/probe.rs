@@ -1,13 +1,12 @@
-//! Offline probe example; no hardware or global state.
+//! Probe an offline card. See support/mod.rs for the transport loop.
 mod support;
-use canokey::probe_device;
-use support::{execute, AppResult, Card, PROBE};
-fn main() -> AppResult<()> {
-    let mut card = Card::new(PROBE);
-    let profile = execute(&mut card, probe_device(Default::default())?)?;
+
+fn main() -> support::AppResult<()> {
+    let profile = support::probe()?;
     println!(
-        "firmware: {}",
+        "{:?} firmware {}",
+        profile.kind(),
         String::from_utf8_lossy(profile.info().firmware_text())
     );
-    card.finish()
+    Ok(())
 }

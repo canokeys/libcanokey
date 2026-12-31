@@ -25,7 +25,7 @@
 //! use canokey::{probe_device, ConnectionMedium, DeviceKind, ProbeMode, ProbeOptions, Step};
 //! let transcript: &[(&[u8], &[u8])] = &[
 //!     (&[0, 0xa4, 4, 0, 5, 0xf0, 0, 0, 0, 0, 0], &[0x90, 0]),
-//!     (&[0, 0x31, 0, 0, 0], b"3.1.0\x90\x00"),
+//!     (&[0, 0x31, 0, 0, 0], b"4.0.0\x90\x00"),
 //!     (&[0, 0x31, 1, 0, 0], b"CanoKey Canary\x90\x00"),
 //!     (&[0, 0x32, 0, 0, 0], &[1, 2, 3, 4, 0x90, 0]),
 //! ];
@@ -41,7 +41,7 @@
 //! assert_eq!(step, Step::Done);
 //! let profile = op.take_result()?;
 //! drop(op); // The profile is independent.
-//! assert_eq!(profile.info().firmware_text(), b"3.1.0");
+//! assert_eq!(profile.info().firmware_text(), b"4.0.0");
 //! assert_eq!(profile.kind(), DeviceKind::Canary);
 //! assert_eq!(profile.admin_feature_mask()?, 0x3f);
 //! # Ok::<(), canokey::Error>(())

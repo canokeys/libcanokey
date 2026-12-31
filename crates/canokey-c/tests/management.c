@@ -1,39 +1,9 @@
-#include "canokey.h"
-#include <assert.h>
-#include <string.h>
-static const uint8_t ok[]={0x90,0};
-static void feed(cnk_operation_t *op,const uint8_t *r,size_t n) {
-    uint32_t step=0; cnk_error_v1 error={0};error.struct_size=sizeof(error);
-    assert(cnk_operation_advance(op,r,n,&step,&error)==CNK_OK);
-}
-static void expect(cnk_operation_t *op,const uint8_t *cmd,size_t n) {
-    size_t length=0; assert(cnk_operation_command(op,NULL,&length)==CNK_OK&&length==n);
-    uint8_t buffer[128];length=sizeof(buffer);
-    assert(cnk_operation_command(op,buffer,&length)==CNK_OK&&length==n);
-    assert(memcmp(buffer,cmd,n)==0);
-}
-static void authenticate(cnk_operation_t *op) {
-    uint32_t step=0; assert(cnk_operation_start(op,&step,NULL)==CNK_OK);
-    const uint8_t select[]={0,0xa4,4,0,5,0xa0,0,0,3,8};expect(op,select,sizeof(select));
-    feed(op,ok,sizeof(ok));
-    const uint8_t request[]={0,0x87,0x0a,0x9b,4,0x7c,2,0x80,0};expect(op,request,sizeof(request));
-    const uint8_t witness[]={0x7c,18,0x80,16,0xdd,0xa9,0x7c,0xa4,0x86,0x4c,0xdf,0xe0,0x6e,0xaf,0x70,0xa0,0xec,0x0d,0x71,0x91,0x90,0};
-    feed(op,witness,sizeof(witness));
-    const uint8_t response[]={0,0x87,0x0a,0x9b,38,0x7c,36,0x80,16,0,0x11,0x22,0x33,0x44,0x55,0x66,0x77,0x88,0x99,0xaa,0xbb,0xcc,0xdd,0xee,0xff,0x81,16,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
-    expect(op,response,sizeof(response));
-    const uint8_t proof[]={0x7c,18,0x82,16,0x91,0x62,0x51,0x82,0x1c,0x73,0xa5,0x22,0xc3,0x96,0xd6,0x27,0x38,1,0x96,7,0x90,0};
-    feed(op,proof,sizeof(proof));
-}
+#include "support.h"
+
 int main(void) {
-    cnk_operation_t *probe=NULL;uint32_t step=0;
-    assert(cnk_probe_device_new(CNK_PROBE_PIV,NULL,&probe,NULL)==CNK_OK);
-    assert(cnk_operation_start(probe,&step,NULL)==CNK_OK);
-    feed(probe,ok,sizeof(ok));
-    const uint8_t fw[]={'3','.','1','.','0',0x90,0};feed(probe,fw,sizeof(fw));
-    const uint8_t absent[]={0x6d,0};feed(probe,absent,sizeof(absent));feed(probe,absent,sizeof(absent));
-    feed(probe,ok,sizeof(ok));
-    const uint8_t version[]={5,7,0,0x90,0};feed(probe,version,sizeof(version));feed(probe,absent,sizeof(absent));
-    cnk_profile_t *profile=NULL;assert(cnk_operation_take_profile(probe,&profile)==CNK_OK);cnk_operation_free(probe);
+    uint32_t step = 0;
+    const uint8_t absent[] = {0x6d, 0};
+    cnk_profile_t *profile = probe_with_config(FW_3_1, absent, sizeof(absent));
     uint8_t key[24],challenge[16]={0},pin[]={'1','2','3','4','5','6'};
     for(size_t i=0;i<sizeof(key);++i)key[i]=(uint8_t)i;
     cnk_piv_management_v1 management={sizeof(management),CNK_MANAGEMENT_AES192,CNK_AUTH_MUTUAL,key,sizeof(key),challenge,sizeof(challenge)};

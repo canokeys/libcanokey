@@ -47,15 +47,11 @@ jobs:
         run: |
           bash scripts/test-c-abi.sh
           bash scripts/test-c-abi.sh piv
-      - run: cargo run -p canokey --example historical --locked
-      - run: cargo run -p canokey --example openpgp --locked
-      - run: cargo run -p canokey --example oath --locked
-      - run: cargo run -p canokey --example admin --locked
-      - run: cargo run -p canokey --example probe --locked
-      - run: cargo run -p canokey --example read_certificate --locked
-      - run: cargo run -p canokey --example write_certificate --locked
-      - run: cargo run -p canokey --example batch --locked
-      - run: cargo run -p canokey --example decapsulate --locked
-      - run: cargo run -p canokey --example sign_streaming --locked
+      - name: Run offline Rust examples
+        shell: bash
+        run: |
+          for example in crates/canokey/examples/*.rs; do
+            cargo run -p canokey --example "$(basename "$example" .rs)" --locked
+          done
       - if: runner.os != 'Windows'
         run: bash scripts/run-c-example.sh

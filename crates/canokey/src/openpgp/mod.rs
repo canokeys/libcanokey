@@ -15,7 +15,7 @@
 //! use canokey::openpgp::{operation, Access, Outcome, Password, PasswordReference, Request};
 //! use canokey::protocol::Step;
 //! // Synthetic observations for an offline transcript, not a hardware attestation.
-//! let observed = DeviceObservations::new(b"3.1.0".to_vec());
+//! let observed = DeviceObservations::new(b"4.0.0".to_vec());
 //! let profile = DeviceProfile::from_observations(observed)?;
 //! let mut op = operation(
 //!     &profile,

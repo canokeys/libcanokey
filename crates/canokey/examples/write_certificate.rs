@@ -1,7 +1,7 @@
 //! Offline mutual-authentication and certificate-write transcript.
 mod support;
-use canokey::{piv, probe_device, SecretBytes};
-use support::{execute, AppResult, Card, PROBE};
+use canokey::{piv, SecretBytes};
+use support::{execute, AppResult};
 fn main() -> AppResult<()> {
     // These public known-answer inputs are fixtures, never production credentials
     // or randomness. A real application obtains a fresh challenge from its CSPRNG.
@@ -10,10 +10,8 @@ fn main() -> AppResult<()> {
         piv::ManagementKey::from_bytes(piv::ManagementKeyAlgorithm::Aes192, &key)?,
         &[0; 16],
     )?;
-    let mut transcript = PROBE.to_vec();
-    transcript[1].1 = b"3.1.0\x90\x00";
-    transcript.push((&[0, 0xee, 1, 0, 0], &[0x6d, 0]));
-    transcript.extend_from_slice(&[
+    let profile = support::probe()?;
+    let transcript: &[(&[u8], &[u8])] = &[
         (&[0, 0xa4, 4, 0, 5, 0xa0, 0, 0, 3, 8], &[0x90, 0]),
         (
             &[0, 0x87, 0x0a, 0x9b, 4, 0x7c, 2, 0x80, 0],
@@ -40,9 +38,7 @@ fn main() -> AppResult<()> {
             ],
             &[0x90, 0],
         ),
-    ]);
-    let mut card = Card::new(&transcript);
-    let profile = execute(&mut card, probe_device(Default::default())?)?;
+    ];
     let operation = piv::write_certificate(
         &profile,
         piv::Slot::Authentication,
@@ -51,12 +47,12 @@ fn main() -> AppResult<()> {
         Default::default(),
     )?;
     drop(profile);
-    let result = execute(&mut card, operation)?;
+    let result = execute(operation, transcript)?;
     println!(
         "certificate written; profile effect: {:?}",
         result.profile_effect
     );
     // No transport is opened here and the two-byte payload tests framing only.
     // An application must invalidate its certificate cache after this mutation.
-    card.finish()
+    Ok(())
 }

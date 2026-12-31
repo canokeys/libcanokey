@@ -1,12 +1,12 @@
 //! Offline OpenPGP signing: attributes, PW1-sign, then a single target command.
+mod support;
 use canokey::{
-    compatibility::{DeviceObservations, DeviceProfile},
     openpgp::{self, Access, Algorithm, Outcome, Password, PasswordReference, Request},
-    SecretBytes, Step,
+    SecretBytes,
 };
-fn main() -> Result<(), canokey::Error> {
-    let profile = DeviceProfile::from_observations(DeviceObservations::new(b"3.1.0".to_vec()))?;
-    let mut op = openpgp::operation(
+fn main() -> support::AppResult<()> {
+    let profile = support::probe()?;
+    let op = openpgp::operation(
         &profile,
         Request::Sign(Algorithm::Ed25519, SecretBytes::new(b"hello".to_vec())),
         Some(Access {
@@ -29,14 +29,7 @@ fn main() -> Result<(), canokey::Error> {
         (b"\0\x20\0\x81\x06654321", &[0x90, 0]),
         (b"\0\x2a\x9e\x9a\x05hello", &signature),
     ];
-    let mut step = op.start()?;
-    for (command, response) in transcript {
-        assert_eq!(step, Step::Exchange);
-        assert_eq!(op.command()?.as_bytes(), *command);
-        step = op.advance(response)?;
-    }
-    assert_eq!(step, Step::Done);
-    let Outcome::Signature { algorithm, bytes } = op.take_result()? else {
+    let Outcome::Signature { algorithm, bytes } = support::execute(op, transcript)? else {
         unreachable!()
     };
     println!("{algorithm:?} signature: {} bytes", bytes.len());

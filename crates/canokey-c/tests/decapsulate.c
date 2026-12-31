@@ -1,35 +1,5 @@
-#include "canokey.h"
-#include <assert.h>
-#include <string.h>
+#include "support.h"
 
-static const uint8_t ok[] = {0x90, 0};
-static void feed(cnk_operation_t *op, const uint8_t *data, size_t len) {
-    uint32_t step = 0;
-    assert(cnk_operation_advance(op, data, len, &step, NULL) == CNK_OK);
-}
-static cnk_profile_t *profile(int modern) {
-    cnk_operation_t *op = NULL;
-    uint32_t step = 0;
-    assert(cnk_probe_device_new(CNK_PROBE_PIV, NULL, &op, NULL) == CNK_OK);
-    assert(cnk_operation_start(op, &step, NULL) == CNK_OK);
-    feed(op, ok, sizeof(ok));
-    const uint8_t fw[] = {'3','.','1','.','0',0x90,0};
-    const uint8_t fw4[] = {'4','.','0','.','0',0x90,0};
-    feed(op, modern ? fw4 : fw, sizeof(fw));
-    const uint8_t absent[] = {0x6d,0};
-    feed(op, absent, sizeof(absent)); feed(op, absent, sizeof(absent));
-    feed(op, ok, sizeof(ok));
-    const uint8_t version[] = {5,7,0,0x90,0};
-    const uint8_t version4[] = {6,1,0,0x90,0};
-    feed(op, modern ? version4 : version, sizeof(version));
-    const uint8_t config[] = {1,0xe0,5,0x16,0xe1,0x53,0x54,0x55,0x56,0x57,0x90,0};
-    const uint8_t config4[] = {1,0xe0,5,0x16,0xe1,0x53,0x15,0x54,0xe3,0xe6,0xe2,0xe5,0xe8,0xe9,0xe4,0xe7,0x90,0};
-    feed(op, modern ? config4 : config, modern ? sizeof(config4) : sizeof(config));
-    cnk_profile_t *result = NULL;
-    assert(cnk_operation_take_profile(op, &result) == CNK_OK);
-    cnk_operation_free(op);
-    return result;
-}
 static void complete(cnk_operation_t *op, uint8_t id, uint8_t tag, size_t ciphertext_len) {
     uint32_t step = 0;
     assert(cnk_operation_start(op, &step, NULL) == CNK_OK);
@@ -58,7 +28,7 @@ static void complete(cnk_operation_t *op, uint8_t id, uint8_t tag, size_t cipher
     feed(op, reply, sizeof(reply));
 }
 int main(void) {
-    cnk_profile_t *p = profile(0);
+    cnk_profile_t *p = test_profile(FW_3_1);
     uint8_t ciphertext[1088]; memset(ciphertext, 0x42, sizeof(ciphertext));
     cnk_operation_t *single = NULL, *batch = NULL;
     assert(cnk_piv_decapsulate_new(p, 0x9d, ciphertext, 1087, NULL, NULL, &single, NULL) == CNK_INVALID_ARGUMENT && single == NULL);
@@ -96,7 +66,7 @@ int main(void) {
     cnk_operation_free(single); cnk_operation_free(batch);
     for(size_t i = 0; i < sizeof(result); ++i) assert(result[i] == 0);
 
-    p = profile(1);
+    p = test_profile(FW_4_0);
     cnk_piv_capabilities_v1 caps = {0};
     caps.struct_size = sizeof(caps);
     assert(cnk_profile_piv_capabilities(p, &caps) == CNK_OK);

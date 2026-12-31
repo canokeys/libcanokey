@@ -448,6 +448,7 @@ pub struct Operation<T> {
     requires_physical_touch: bool,
     #[cfg(feature = "ctap")]
     requires_reset_transport: bool,
+    #[cfg(feature = "ctap")]
     bound_medium: Option<ConnectionMedium>,
     machine: Option<Box<dyn Machine<T>>>,
     conversation: Option<ConversationState>,
@@ -476,6 +477,7 @@ impl<T> Operation<T> {
             requires_physical_touch: false,
             #[cfg(feature = "ctap")]
             requires_reset_transport: false,
+            #[cfg(feature = "ctap")]
             bound_medium: None,
             machine: Some(Box::new(machine)),
             conversation: None,
@@ -539,6 +541,7 @@ impl<T> Operation<T> {
         if self.state != OperationState::Created {
             return Err(state_error());
         }
+        #[cfg(feature = "ctap")]
         if self.bound_medium.is_some_and(|bound| bound != medium) {
             return Err(Error::new(ErrorKind::InvalidArgument));
         }

@@ -1,12 +1,9 @@
 //! Offline TOTP calculation; the caller supplies time and owns the code bytes.
-use canokey::{
-    compatibility::{DeviceObservations, DeviceProfile},
-    oath::{self, Algorithm, Format, Kind, Name, Outcome, Request},
-    Step,
-};
-fn main() -> Result<(), canokey::Error> {
-    let profile = DeviceProfile::from_observations(DeviceObservations::new(b"3.1.0".to_vec()))?;
-    let mut op = oath::operation(
+mod support;
+use canokey::oath::{self, Algorithm, Format, Kind, Name, Outcome, Request};
+fn main() -> support::AppResult<()> {
+    let profile = support::probe()?;
+    let op = oath::operation(
         &profile,
         Request::Calculate {
             name: Name::from_bytes(b"test")?,
@@ -22,7 +19,7 @@ fn main() -> Result<(), canokey::Error> {
     let transcript: &[(&[u8], &[u8])] = &[
         (
             &[0, 0xa4, 4, 0, 7, 0xa0, 0, 0, 5, 0x27, 0x21, 1],
-            &[0x79, 3, 6, 0, 0, 0x71, 8, 1, 2, 3, 4, 5, 6, 7, 8, 0x90, 0],
+            &[0x79, 3, 6, 1, 0, 0x71, 8, 1, 2, 3, 4, 5, 6, 7, 8, 0x90, 0],
         ),
         (
             &[
@@ -31,14 +28,7 @@ fn main() -> Result<(), canokey::Error> {
             &[0x76, 5, 6, 0, 0, 0, 42, 0x90, 0],
         ),
     ];
-    let mut step = op.start()?;
-    for (command, response) in transcript {
-        assert_eq!(step, Step::Exchange);
-        assert_eq!(op.command()?.as_bytes(), *command);
-        step = op.advance(response)?;
-    }
-    assert_eq!(step, Step::Done);
-    let Outcome::Calculations(codes) = op.take_result()? else {
+    let Outcome::Calculations(codes) = support::execute(op, transcript)? else {
         unreachable!()
     };
     let decimal = codes[0].decimal().expect("requested truncated code");

@@ -1,31 +1,4 @@
-#include "canokey.h"
-#include <assert.h>
-#include <string.h>
-
-static const uint8_t ok[] = {0x90, 0};
-static void feed(cnk_operation_t *op, const uint8_t *data, size_t len) {
-    uint32_t step = 0;
-    assert(cnk_operation_advance(op, data, len, &step, NULL) == CNK_OK);
-}
-static cnk_profile_t *profile(void) {
-    cnk_operation_t *op = NULL;
-    uint32_t step = 0;
-    assert(cnk_probe_device_new(CNK_PROBE_PIV, NULL, &op, NULL) == CNK_OK);
-    assert(cnk_operation_start(op, &step, NULL) == CNK_OK);
-    feed(op, ok, sizeof(ok));
-    const uint8_t fw[] = {'3','.','1','.','0',0x90,0};
-    feed(op, fw, sizeof(fw));
-    const uint8_t absent[] = {0x6d,0};
-    feed(op, absent, sizeof(absent)); feed(op, absent, sizeof(absent));
-    feed(op, ok, sizeof(ok));
-    const uint8_t version[] = {5,7,0,0x90,0}; feed(op, version, sizeof(version));
-    const uint8_t config[] = {1,0xe0,5,0x16,0xe1,0x53,0x54,0x55,0x56,0x57,0x90,0};
-    feed(op, config, sizeof(config));
-    cnk_profile_t *result = NULL;
-    assert(cnk_operation_take_profile(op, &result) == CNK_OK);
-    cnk_operation_free(op);
-    return result;
-}
+#include "support.h"
 
 static void sign_response(cnk_operation_t *op) {
     uint32_t step = 0;
@@ -36,7 +9,7 @@ static void sign_response(cnk_operation_t *op) {
     feed(op, reply, sizeof(reply));
 }
 int main(void) {
-    cnk_profile_t *p = profile();
+    cnk_profile_t *p = test_profile(FW_3_1);
     uint8_t digest[32] = {1};
     cnk_operation_t *single = NULL, *batch = NULL;
     assert(cnk_piv_sign_new(p, 0x9c, CNK_ALGORITHM_SM2, CNK_SIGN_DIGEST,

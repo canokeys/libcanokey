@@ -1,39 +1,5 @@
-#include "canokey.h"
-#include <assert.h>
-#include <stddef.h>
-#include <string.h>
+#include "support.h"
 
-static const uint8_t ok[] = {0x90, 0};
-static void feed(cnk_operation_t *op, const uint8_t *data, size_t len) {
-    uint32_t step = 0;
-    assert(cnk_operation_advance(op, data, len, &step, NULL) == CNK_OK);
-}
-static cnk_profile_t *profile(void) {
-    cnk_operation_t *op = NULL;
-    uint32_t step = 0;
-    assert(cnk_probe_device_new(CNK_PROBE_PIV, NULL, &op, NULL) == CNK_OK);
-    assert(cnk_operation_start(op, &step, NULL) == CNK_OK);
-    feed(op, ok, sizeof(ok));
-    const uint8_t fw[] = {'3','.','1','.','0',0x90,0};
-    feed(op, fw, sizeof(fw));
-    const uint8_t absent[] = {0x6d,0};
-    feed(op, absent, sizeof(absent)); feed(op, absent, sizeof(absent));
-    feed(op, ok, sizeof(ok));
-    const uint8_t version[] = {5,7,0,0x90,0}; feed(op, version, sizeof(version));
-    const uint8_t config[] = {1,0xe0,5,0x16,0xe1,0x53,0x54,0x55,0x56,0x57,0x90,0};
-    feed(op, config, sizeof(config));
-    cnk_profile_t *result = NULL;
-    assert(cnk_operation_take_profile(op, &result) == CNK_OK);
-    cnk_operation_free(op);
-    return result;
-}
-
-static void expect(cnk_operation_t *op,const uint8_t *cmd,size_t n) {
-    size_t length=0; assert(cnk_operation_command(op,NULL,&length)==CNK_OK&&length==n);
-    uint8_t buffer[128];length=sizeof(buffer);
-    assert(cnk_operation_command(op,buffer,&length)==CNK_OK&&length==n);
-    assert(memcmp(buffer,cmd,n)==0);
-}
 static void air_profile(void) {
     cnk_operation_t *op = NULL;
     cnk_profile_t *profile = NULL, *linked = NULL;
@@ -83,7 +49,7 @@ static void air_profile(void) {
 }
 int main(void) {
     air_profile();
-    cnk_profile_t *p=profile(); cnk_operation_t *op=NULL; uint32_t step=0;
+    cnk_profile_t *p=test_profile(FW_3_1); cnk_operation_t *op=NULL; uint32_t step=0;
     uint8_t pin[]={'6','5','4','3','2','1'};
     cnk_admin_request_v1 d={0};d.struct_size=sizeof(d);d.kind=CNK_ADMIN_CONFIGURE;
     d.pin=pin;d.pin_len=sizeof(pin);d.present=5;
@@ -101,7 +67,7 @@ int main(void) {
     const uint8_t fail[]={0x69,0x85};assert(cnk_operation_advance(op,fail,2,&step,NULL)==CNK_PROTOCOL_ERROR);
     assert(cnk_operation_admin_outcome(op,&result)==CNK_OK&&result.confirmed_writes==1);
     cnk_operation_free(op);
-    p=profile();d.struct_size=sizeof(d);d.kind=CNK_ADMIN_CONFIGURATION;
+    p=test_profile(FW_3_1);d.struct_size=sizeof(d);d.kind=CNK_ADMIN_CONFIGURATION;
     assert(cnk_admin_new(p,&d,NULL,&op,NULL)==CNK_OK);cnk_profile_free(p);
     assert(cnk_operation_start(op,&step,NULL)==CNK_OK);feed(op,ok,2);feed(op,config,sizeof(config));
     assert(cnk_operation_result_kind(op,&step)==CNK_OK&&step==CNK_RESULT_ADMIN);
@@ -111,7 +77,7 @@ int main(void) {
     cnk_operation_free(op);
     /* Legacy descriptor size (ending at algorithm_id) still works for kinds
      * that do not use the appended keymap fields. */
-    p=profile();memset(&d,0,sizeof(d));
+    p=test_profile(FW_3_1);memset(&d,0,sizeof(d));
     d.struct_size=offsetof(cnk_admin_request_v1,layout_id);d.kind=CNK_ADMIN_FIRMWARE;
     assert(cnk_admin_new(p,&d,NULL,&op,NULL)==CNK_OK);cnk_profile_free(p);
     assert(cnk_operation_start(op,&step,NULL)==CNK_OK);
@@ -121,14 +87,14 @@ int main(void) {
     assert(cnk_operation_result_kind(op,&step)==CNK_OK&&step==CNK_RESULT_ADMIN);
     cnk_operation_free(op);
     /* The legacy size never suffices for SET_KEYBOARD_KEYMAP (27). */
-    p=profile();
+    p=test_profile(FW_3_1);
     d.struct_size=offsetof(cnk_admin_request_v1,layout_id);d.kind=CNK_ADMIN_SET_KEYBOARD_KEYMAP;
     assert(cnk_admin_new(p,&d,NULL,&op,NULL)==CNK_INVALID_ARGUMENT);cnk_profile_free(p);
     /* Present but unused keymap fields must be zero/NULL for other kinds. */
-    p=profile();memset(&d,0,sizeof(d));
+    p=test_profile(FW_3_1);memset(&d,0,sizeof(d));
     d.struct_size=sizeof(d);d.kind=CNK_ADMIN_FIRMWARE;d.layout_id=1;
     assert(cnk_admin_new(p,&d,NULL,&op,NULL)==CNK_INVALID_ARGUMENT);cnk_profile_free(p);
-    p=profile();d.struct_size=sizeof(d);d.kind=CNK_ADMIN_PASS_SLOTS;d.layout_id=0;
+    p=test_profile(FW_3_1);d.struct_size=sizeof(d);d.kind=CNK_ADMIN_PASS_SLOTS;d.layout_id=0;
     memcpy(pin,"654321",6);d.pin=pin;d.pin_len=6;
     assert(cnk_admin_new(p,&d,NULL,&op,NULL)==CNK_OK);cnk_profile_free(p);
     assert(cnk_operation_start(op,&step,NULL)==CNK_OK);

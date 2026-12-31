@@ -35,8 +35,8 @@ static int run(Card *card, cnk_operation_t *op, cnk_error_v1 *error) {
 int main(void) {
     const Exchange rows[] = {
         ROW("\x00\xa4\x04\x00\x05\xf0\x00\x00\x00\x00\x00", "\x90\x00"),
-        ROW("\x00\x31\x00\x00\x00", "3.1.0\x90\x00"),
-        ROW("\x00\x31\x01\x00\x00", "CanoKey\x90\x00"),
+        ROW("\x00\x31\x00\x00\x00", "4.0.0\x90\x00"),
+        ROW("\x00\x31\x01\x00\x00", "CanoKey Canary\x90\x00"),
         ROW("\x00\x32\x00\x00\x00", "\x01\x02\x03\x04\x90\x00"),
     };
     Card card = {rows, sizeof(rows)/sizeof(rows[0]), 0};

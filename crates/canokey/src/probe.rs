@@ -38,7 +38,6 @@ struct Probe {
     medium: ConnectionMedium,
     stage: usize,
     mode: ProbeMode,
-    observed_serial: Option<[u8; 4]>,
     observations: DeviceObservations,
 }
 /// Construct a read-only probe yielding an immutable [`DeviceProfile`].
@@ -61,13 +60,14 @@ struct Probe {
 ///
 /// See the [crate example](crate) for a complete offline drive loop.
 pub fn probe_device(options: ProbeOptions) -> Result<Operation<DeviceProfile>, Error> {
+    let mut observations = DeviceObservations::new(Vec::new());
+    observations.serial = options.observed_serial.map(Vec::from);
     Operation::from_machine(
         Probe {
             medium: ConnectionMedium::Unknown,
             stage: 0,
             mode: options.mode,
-            observed_serial: options.observed_serial,
-            observations: DeviceObservations::new(vec![]),
+            observations,
         },
         options.operation,
     )
@@ -145,12 +145,8 @@ impl Machine<DeviceProfile> for Probe {
                 _ => return Err(Error::new(ErrorKind::ProtocolViolation)),
             }
         }
-        if self.stage == 3 {
-            if let Some(serial) = self.observed_serial.take() {
-                self.observations.serial = Some(serial.to_vec());
-                self.stage += 1;
-                return self.next(None);
-            }
+        if self.stage == 3 && self.observations.serial.is_some() {
+            self.stage += 1;
         }
         let mut command: LogicalCommand = match self.stage {
             0 => admin::command::select(),

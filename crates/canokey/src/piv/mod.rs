@@ -5,9 +5,10 @@
 //! # High-level operations
 //!
 //! Factories such as [`verify_pin`], [`read_object`] and [`read_certificate`] return
-//! owned [`Operation`] values. Each selects PIV and performs explicit authentication
-//! before its target command; the caller must hold the connection exclusively until
-//! completion/failure. Constructors copy required profile configuration and own
+//! owned [`Operation`] values. By default they select PIV and perform any requested
+//! authentication. Use [`Access::Existing`] inside an already selected transaction.
+//! Hold the connection exclusively until the operation finishes.
+//! Constructors copy required profile configuration and own
 //! inputs, so the source profile may be dropped immediately. No transport, login
 //! cache, or global device state is retained.
 //!
@@ -27,8 +28,8 @@
 //! use canokey::piv::{verify_pin, Pin};
 //! use canokey::protocol::{ErrorKind, Step};
 //! // Synthetic observations for an offline transcript, not a hardware attestation.
-//! let mut observed = DeviceObservations::new(b"3.1.0".to_vec());
-//! observed.piv_version = Some(PivApplicationVersion([5, 7, 0]));
+//! let mut observed = DeviceObservations::new(b"4.0.0".to_vec());
+//! observed.piv_version = Some(PivApplicationVersion([6, 1, 0]));
 //! let profile = DeviceProfile::from_observations(observed)?;
 //! let mut op = verify_pin(&profile, Pin::from_bytes(b"123456")?, Default::default())?;
 //! drop(profile);
@@ -205,7 +206,7 @@ impl Puk {
 /// Classic Ed25519 message limit on 3.1.x. Use
 /// [`DeviceProfile::piv_classic_eddsa_lengths`] for firmware-specific bounds.
 pub const MAX_ED25519_MESSAGE: usize = 512;
-/// Conservative full-message limit, including any SM2 identity bytes.
+/// Combined limit for the message and any SM2 identity or ML-DSA context.
 /// Leaves room for the PIV envelope within the firmware's 16-bit input length.
 pub const MAX_STREAMING_MESSAGE: usize = 65520;
 

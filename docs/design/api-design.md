@@ -113,16 +113,15 @@ can differ even when they report the same Admin version. See the
 | 3.1.x | 310 or 312 | 6.0.0 | 6.0.0 |
 | 3.0.x | 201 | 5.7.0 | 6.0.0 |
 
-The library applies shared rules to each of the 3.1.x and 4.0.x release series.
-It preserves the reported firmware text, patch number and suffix. Development
-builds use their declared numeric base version, reported by
-`DeclaredBaseVersion`. Unrecognized series such as 3.2.x or 4.1.x have
-`LatestKnownFallback` evidence. Features that require a recognized layout or
-write policy then fail with `CapabilityUnknown`.
+Patch releases in 3.1.x and 4.0.x follow their respective series rules.
+A development suffix produces a `DeclaredBaseVersion` warning. The profile
+retains the full version text. Unrecognized series such as 3.2.x or 4.1.x
+receive `LatestKnownFallback` evidence. Operations that require a known
+layout or write policy then fail with `CapabilityUnknown`.
 
 ### Device compatibility matrix
 
-The existing Admin model read (`00 31 01 00 00`) supplies `DeviceProfile::kind()`.
+The Admin model read (`00 31 01 00 00`) supplies `DeviceProfile::kind()`.
 The parser matches the complete name, optionally prefixed by `CanoKey `, and
 retains the original text in `info().model()`. Missing, historical and other
 names yield `DeviceKind::Unknown`. Serial numbers, reader names and card links
@@ -172,12 +171,10 @@ The 3.1.x and 4.0.x release series preserve authorization on repeated PIV SELECT
 Use explicit authentication or a caller-owned selected transaction. Historical
 final APDUs carry short Le.
 
-PIV EE configuration reads start at 3.0. On 3.0.x an unauthenticated read
-fails with `SecurityStatusNotSatisfied` at construction. Supply `Management`,
-`PinAndManagement` or a caller-authenticated `Existing` transaction.
-On 3.1.x and 4.0.x, reads are public and writes require management authorization.
-The library supports EE writes from 3.1. On 3.0.x, firmware also accepts
-management-authorized EE writes, but the library only exposes reads.
+On 3.0.x the library supports EE reads with `Management`, `PinAndManagement`
+or a caller-authenticated `Existing` transaction. Unauthenticated reads fail
+with `SecurityStatusNotSatisfied` before I/O. On 3.1.x and 4.0.x the library
+also supports public reads and management-authorized writes.
 
 RSA-2048, P-256 and P-384 use fixed IDs `07`, `11` and `14`. The EE record
 starts with an enable byte (default `01`), followed by the extension IDs
@@ -280,7 +277,7 @@ bounded; gzip CRC/size must match. An empty/malformed container is not an empty 
 Certificate deletion does not delete a key. Writes are not rolled back on failure.
 
 Signing inputs distinguish RSA encoded blocks (caller hashing/padding), ECDSA
-digests (order-bit truncation and short-value padding), nonempty Ed25519 messages,
+digests (order-bit truncation and short-value padding), nonempty Ed25519/Ed448 messages,
 and SM2 digests (caller computes SM3(ZA||M)). SM2 returns DER on legacy supported
 firmware and P1363 on 3.1.x and 4.0.x. Read `Signature::encoding()` to select
 the decoder. Verify the signature independently of the encoding conversion.
@@ -300,7 +297,9 @@ Use `piv_classic_eddsa_lengths()` for the range. The C field
 `max_ed25519_message` reports its upper bound. Both Ed448 modes return a
 114-byte signature.
 SM2 accepts an optional 1..32 byte identity and always starts a chain.
-Firmware TLV lengths bound the body to 65535 bytes in addition to host budgets.
+The message and any SM2 identity or ML-DSA context together must fit in
+`MAX_STREAMING_MESSAGE` (65,520 bytes). The encoded TLV body must fit
+in 65,535 bytes and the caller's input budget.
 
 ML-DSA imports use tag 09 with a 32-byte seed. ML-KEM imports use tag 0A
 with a 64-byte `d || z` seed. Generation and metadata use raw public keys
@@ -414,7 +413,7 @@ and copy the raw dump with `cnk_operation_result_copy_bytes`.
 
 On 3.1.x and 4.0.x, CTAP SM2 configuration contains two signed big-endian i32
 identifiers. The 3.1.x defaults are curve `9` and algorithm `-54`.
-Current 4.0.x defaults to `-65537` for both curve and algorithm
+Firmware 4.0.x defaults to `-65537` for both curve and algorithm
 (`Sm2Configuration::DEFAULT_4_0`). Existing devices may retain earlier or
 custom values. Read the pair before choosing identifiers. Both series reserve
 curves 0–8 and 256–259 and COSE algorithms
@@ -477,7 +476,7 @@ randomness always come from the caller. SHA-1/256/512 calculations expose either
 HMAC bytes or dynamic truncation; CalculateAll retains HOTP/touch markers. Optional
 decimal conversion returns secret-owned ASCII bytes without logging codes.
 
-On current 4.0.x firmware PUT replaces a same-name credential including its
+On 4.0.x, PUT replaces a same-name credential including its
 counter and properties. The card clears matching PASS bindings first. Even
 a failed replacement can leave the old credential unbound. Use SetDefault
 again for a replacement HOTP credential. Increasing TOTP requires an unsigned
@@ -554,7 +553,7 @@ ECDH/X25519/X448 return raw shared bytes; peer validation and OpenPGP KDF remain
 policy. Neither private operation is retried on 6C. Import uses typed RSA CRT or EC
 scalar/seed fields, 4D/7F48/5F48 and bounded command chaining, without logging keys.
 
-On current 4.0.x firmware, cancelled or expired user interaction during
+On 4.0.x, cancelled or expired user interaction during
 signing, authentication, deciphering or key agreement returns 6600
 (`ConditionsNotSatisfied`). A single-use PW1 signing grant is consumed.
 On NFC, enabled UIF uses a 15-second power-on window. Air omits the
@@ -657,7 +656,7 @@ byte in `Error::application_status`. See `canokey::ctap::status` for the mapping
 `AuthenticatorInfo` exposes `transports_for_reset()`, `long_touch_for_reset()`,
 `authenticator_config_commands()`, `max_pin_length()` and `attestation_formats()`
 when advertised. Missing fields remain `None`. Credential transports and reset
-transports can differ. For current 4.0.x use
+transports can differ. For 4.0.x use
 `ctap::for_profile(&profile, || ctap::reset(Default::default()))?`.
 It rejects NFC reset on Canary before SELECT. Specify the link on Canary and Air.
 An unknown product on NFC gives `CapabilityUnknown`. Profile-free factories
@@ -681,7 +680,7 @@ and check the returned EC2 curve against the Admin configuration. Private
 IDs do not establish a universal algorithm assignment. On 4.0.0,
 ESP256 (`-9`), ESP384 (`-51`) and Ed25519 (`-19`) resolve to ES256 (`-7`),
 ES384 (`-35`) and EdDSA (`-8`) respectively.
-Current 4.0.x registration requires provisioned P-384 packed attestation.
+Firmware 4.0.x registration requires provisioned P-384 packed attestation.
 
 Across 3.x and 4.0.0, GetInfo advertises up to 32 bytes per `credBlob`
 and 4096 bytes for the entire serialized large-blob array. The credential
@@ -701,7 +700,7 @@ enforces its stored minimum and rejects attempts to lower it.
 
 ClientPIN is part of the `ctap` feature.
 
-On current 4.0.x firmware the idle token lifetime is 19.8 seconds for NFC
+On 4.0.x the idle token lifetime is 19.8 seconds for NFC
 and 30 seconds for USB. Only successful token use refreshes it, with a
 600-second absolute limit. Expiry also ends token-authorized enumeration,
 assertion continuations and large-blob uploads.
@@ -818,30 +817,21 @@ writes use the same factories for standalone and caller-selected transactions.
 Name clearing uses the five-byte F5 form without enabling 6C replay. The pure
 C name validator supports caller-side preflight; UTF-16 validation stays in PIV.
 
-The C ABI exposes only `cnk_profile_t` and `cnk_operation_t` opaque handles.
-Rust callers use `Access::Existing` to omit SELECT and reuse the caller's live
-card authorization; PIV and Admin both offer this Rust policy.
-C callers set `CNK_PIV_USE_EXISTING` in operation options;
-access descriptors must then be empty. Explicit credential and management-auth
-operations still send their requested authentication, but omit SELECT. Other
-applets and standalone probe/bootstrap/selected-only factories reject the flag.
-NULL options select the applet by default. Read APIs with no C access
-argument also honor this flag for public object and certificate reads.
+For an applet you already selected in the current transaction, use
+`Access::Existing` in Rust (PIV or Admin). In C, set `CNK_PIV_USE_EXISTING`
+for PIV and leave access descriptors empty. This skips SELECT, including
+for public reads. Explicit authentication operations still send their
+authentication commands. Other applets, probes, bootstrap operations and
+selected-only factories reject the flag.
 
-Firmware authorizes each command. Hold one PC/SC transaction from SELECT through
-authentication and dependent operations. If you share a profile across threads,
-keep it live through factory construction. Each operation owns the profile data
-and input descriptors it needs. Errors use caller-owned structs and results use
-size queries and copies. Use `cnk_profile_piv_algorithm_from_wire` to convert a
-wire ID to a C algorithm constant, including stored keys with disabled
-4.0.x extensions.
-`cnk_profile_piv_require_algorithm` checks observed PIV and semantic key support
-locally, preserving Unsupported versus Unknown errors without authenticating or
-retaining state. Factories still revalidate their complete operation policy.
+Hold one PC/SC transaction from SELECT through all dependent commands.
+The C ABI exposes two opaque handles, `cnk_profile_t` and `cnk_operation_t`.
+Keep the profile and input buffers live until the operation factory returns.
+The operation then owns its inputs.
 
-- POD begins with struct_size; reject unknown input enums/flags. NULL options means
-  defaults; explicit zero budgets are invalid. ABI stability is not frozen yet.
-- Constructors initialize output handles to NULL and leave no partial handle on failure.
+- Initialize `struct_size` on versioned descriptors. Unknown flags, unknown
+  enum values and explicit zero budgets fail. Pass NULL for default options.
+- Constructors set the output handle to NULL on failure.
 - Context mutation factories check the input-byte budget before copying object or
   certificate payloads. Selected and standalone streaming signing share the same
   input validation. `user_id` carries the SM2 identity (NULL/0 or 1..=32 bytes)
@@ -849,11 +839,12 @@ retaining state. Factories still revalidate their complete operation policy.
   Invalid inputs expose no operation and perform no I/O.
 - NULL copy buffers query size. Short buffers update length without partial copying.
   Text has no NUL terminator. Getters never execute the operation.
-- Probe profile transfer succeeds once and survives free(op). Other results are copied.
-  free(NULL) is safe; non-NULL handles must be freed once with the matching function.
-- Callers guarantee aligned live pointers, non-overlapping ranges, and no concurrent
-  mutation/free. Catch unwindable panics; poisoned operations can only be freed.
-  Dangling pointers and allocator/process aborts cannot be made recoverable.
+- Take the probe profile once with `cnk_operation_take_profile`. It survives
+  `cnk_operation_free`. Other getters copy results to caller-owned buffers.
+- Free each handle once with `cnk_operation_free` or `cnk_profile_free`.
+  Both accept NULL. Use aligned, live, non-overlapping buffers. Prevent
+  concurrent mutation or freeing of handles in use. After a panic leaves an
+  operation poisoned, you can only free it.
 
 CanoKey private RSA, ECDH/X25519 and ML-KEM operations may use every ordinary
 asymmetric slot evidenced by the profile. PIV slot names do not impose host
@@ -865,23 +856,21 @@ Raw-container PIV operations return the complete 53/7E read response and accept
 one complete 53 container for writes. Malformed write containers and trailing
 bytes fail before execution.
 
-The C ABI builds the PIV, Admin, OATH and OpenPGP applet factories by
-default; NDEF and CTAP have no C factories yet and remain Rust-only.
-Embedders that set
-`default-features = false, features = ["piv"]` get PIV and device-probe entry
-points. Link against the default build to use other applet declarations in
-the common header.
-PIV is the baseline C ABI; these flags do not disable its factories.
+The [C build options](../../crates/canokey-c/README.md#feature-flags)
+control which factories you can link. PIV and probing are always available.
+Use Rust for NDEF and CTAP.
 
 ## PIV capabilities and management-key protection
 
 `cnk_profile_piv_capabilities` returns immutable algorithm/feature masks and message
-limits from the same profile used by operation factories. Supported and unknown
-masks are separate; a missing supported bit never licenses a caller to substitute
-a raw configuration byte. Consumers may cache the profile with their own binding,
-invalidation generation and TTL, but must resolve it before authentication.
-Classic Ed25519 accepts at most 512 message bytes; streaming modes accept at most
-65520 combined message/identity bytes. Host-only cryptography has its own limits.
+limits. Check both supported and unknown masks before choosing an algorithm.
+Use `cnk_profile_piv_algorithm_from_wire` to identify a stored key, even with
+a valid disabled 4.0.x map. Pass the resulting `CNK_ALGORITHM_*` code to
+`cnk_profile_piv_require_algorithm` to check operation support separately.
+
+Use the [firmware-specific signing limits](#authentication-and-piv-values)
+when preparing a message. Firmware 3.0.2 requires the exact length returned
+in `max_ed25519_message`.
 
 `protection::pin_managed` / `cnk_piv_pin_managed_new` validates ADMIN DATA, checks
 live PUK retries, reads PRINTED, resolves management metadata and authenticates

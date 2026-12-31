@@ -55,16 +55,16 @@ while step == Step::Exchange {
 let profile = probe.take_result()?;
 ```
 
-The library identifies Dev, Canary, Nano and Air from the existing
-Admin probe. Check `profile.kind()` and `profile.capabilities()` for hardware,
+The Admin probe identifies Dev, Canary, Nano and Air.
+Check `profile.kind()` and `profile.capabilities()` for hardware,
 or `profile.capability(key)` for operation support. Use
 `ctap::for_profile(&profile, || ctap::get_info(Default::default()))?` for
 link-aware FIDO selection and `ndef::read_message_with_profile` for NDEF.
 See the [device compatibility matrix](docs/design/api-design.md#device-compatibility-matrix).
 
 Refresh the profile after reconnecting or changing device configuration.
-If an exchange fails, drain or isolate outstanding I/O before reusing the connection. A failed write
-can still have changed the card.
+If an exchange fails, drain or isolate outstanding I/O before reusing the
+connection. A failed write can still have changed the card.
 [Runnable Rust probe](crates/canokey/examples/probe.rs) · [API contracts](docs/design/api-design.md)
 
 ## Applets
@@ -83,8 +83,7 @@ Applications decide certificate trust and validity.
 
 ## Upgrading to 0.3
 
-The workspace now ships two packages, `canokey` for Rust and `canokey-c`
-for the C ABI. Existing imports such as `canokey::piv` keep their paths.
+Existing imports such as `canokey::piv` keep their paths.
 If you used a standalone applet package, replace it with `canokey` and
 import its module, for example `canokey::oath`. See the
 [0.3 migration guide](docs/design/api-design.md#upgrading-to-03) for
@@ -207,7 +206,10 @@ See [PIV key and response sizes](docs/design/api-design.md#authentication-and-pi
 
 ## Run an example
 
-These examples use offline card responses. Pick one for your integration.
+The examples use offline responses from a simulated CanoKey Canary running
+4.0.0. They require no device. To connect a real card, replace the transcript
+lookup in the [shared driver](crates/canokey/examples/support/mod.rs) with
+your transport call and supply your own credentials and fresh randomness.
 
 ```sh
 cargo run -p canokey --example probe --locked

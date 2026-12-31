@@ -60,48 +60,33 @@ fn random_is_version_gated_chunked_and_atomic() {
     assert!(empty.result().unwrap().is_empty());
 }
 #[test]
-fn selected_pin_status_maps_verify_status_words() {
-    // Profile-free: a single empty VERIFY with no SELECT.
-    let mut op = get_pin_status_selected(Default::default()).unwrap();
-    assert_eq!(op.start().unwrap(), Step::Exchange);
-    assert_eq!(op.command().unwrap().as_bytes(), &[0, 0x20, 0, 0x80, 0]);
-    assert_eq!(op.advance(&[0x90, 0]).unwrap(), Step::Done);
-    assert_eq!(
-        op.result().unwrap(),
-        &PinStatus {
-            verified: Some(true),
-            retries_remaining: None,
-            retries_total: None,
-            blocked: false,
+fn pin_status_decodes_verify_without_attempting_a_pin() {
+    for (sw, retries, verified, blocked) in [
+        ([0x63, 0xc2], Some(2), false, false),
+        ([0x90, 0], None, true, false),
+        ([0x69, 0x83], Some(0), false, true),
+    ] {
+        let mut standalone =
+            get_pin_status(&super::support::profile("3.1.0"), Default::default()).unwrap();
+        super::support::selected(&mut standalone);
+        let mut selected = get_pin_status_selected(Default::default()).unwrap();
+        assert_eq!(selected.start().unwrap(), Step::Exchange);
+        for mut op in [standalone, selected] {
+            assert_eq!(op.command().unwrap().as_bytes(), &[0, 0x20, 0, 0x80, 0]);
+            assert_eq!(op.advance(&sw).unwrap(), Step::Done);
+            assert_eq!(
+                op.take_result().unwrap(),
+                PinStatus {
+                    verified: Some(verified),
+                    retries_remaining: retries,
+                    retries_total: None,
+                    blocked,
+                }
+            );
         }
-    );
-    // 6983 reports a blocked PIN with zero remaining attempts.
-    let mut op = get_pin_status_selected(Default::default()).unwrap();
-    op.start().unwrap();
-    op.advance(&[0x69, 0x83]).unwrap();
-    assert_eq!(
-        op.result().unwrap(),
-        &PinStatus {
-            verified: Some(false),
-            retries_remaining: Some(0),
-            retries_total: None,
-            blocked: true,
-        }
-    );
-    // 63Cx carries the remaining retry count as typed status data.
-    let mut op = get_pin_status_selected(Default::default()).unwrap();
-    op.start().unwrap();
-    op.advance(&[0x63, 0xc2]).unwrap();
-    assert_eq!(
-        op.result().unwrap(),
-        &PinStatus {
-            verified: Some(false),
-            retries_remaining: Some(2),
-            retries_total: None,
-            blocked: false,
-        }
-    );
+    }
 }
+
 #[test]
 fn selected_pin_status_rejects_data_and_unmapped_statuses() {
     // Nonempty response data is malformed for an empty VERIFY query.

@@ -131,91 +131,6 @@ fn message(
     Ok(message)
 }
 
-fn descriptor_value(descriptor: &PublicKeyCredentialDescriptor) -> Value {
-    let mut entries = vec![
-        (
-            Value::Text("type".to_owned()),
-            Value::Text(descriptor.type_.clone()),
-        ),
-        (
-            Value::Text("id".to_owned()),
-            Value::Bytes(descriptor.id.clone()),
-        ),
-    ];
-    if !descriptor.transports.is_empty() {
-        entries.push((
-            Value::Text("transports".to_owned()),
-            Value::Array(
-                descriptor
-                    .transports
-                    .iter()
-                    .map(|t| Value::Text(t.clone()))
-                    .collect(),
-            ),
-        ));
-    }
-    Value::Map(entries)
-}
-
-fn user_value(user: &UserEntity) -> Value {
-    let mut entries = vec![(Value::Text("id".to_owned()), Value::Bytes(user.id.clone()))];
-    if let Some(name) = &user.name {
-        entries.push((Value::Text("name".to_owned()), Value::Text(name.clone())));
-    }
-    if let Some(display_name) = &user.display_name {
-        entries.push((
-            Value::Text("displayName".to_owned()),
-            Value::Text(display_name.clone()),
-        ));
-    }
-    Value::Map(entries)
-}
-
-fn parse_descriptor(value: &Value) -> Result<PublicKeyCredentialDescriptor, Error> {
-    let type_ = required(value.map_get_text("type"))?
-        .as_text()
-        .ok_or_else(invalid)?
-        .to_owned();
-    let id = required(value.map_get_text("id"))?
-        .as_bytes()
-        .ok_or_else(invalid)?
-        .to_vec();
-    let transports = match value.map_get_text("transports") {
-        None => Vec::new(),
-        Some(list) => list
-            .as_array()
-            .ok_or_else(invalid)?
-            .iter()
-            .map(|item| item.as_text().map(str::to_owned).ok_or_else(invalid))
-            .collect::<Result<_, _>>()?,
-    };
-    Ok(PublicKeyCredentialDescriptor {
-        type_,
-        id,
-        transports,
-    })
-}
-
-fn parse_user(value: &Value) -> Result<UserEntity, Error> {
-    let id = required(value.map_get_text("id"))?
-        .as_bytes()
-        .ok_or_else(invalid)?
-        .to_vec();
-    let name = match value.map_get_text("name") {
-        None => None,
-        Some(v) => Some(v.as_text().ok_or_else(invalid)?.to_owned()),
-    };
-    let display_name = match value.map_get_text("displayName") {
-        None => None,
-        Some(v) => Some(v.as_text().ok_or_else(invalid)?.to_owned()),
-    };
-    Ok(UserEntity {
-        id,
-        name,
-        display_name,
-    })
-}
-
 /// The resident-credential counters reported by getCredsMetadata.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CredsMetadata {
@@ -304,8 +219,10 @@ fn parse_credential_entry(value: &Value) -> Result<CredentialEntry, Error> {
     if value.as_map().is_none() {
         return Err(invalid());
     }
-    let user = opt(value, RESPONSE_USER, parse_user)?;
-    let credential_id = parse_descriptor(required(value.map_get_int(RESPONSE_CREDENTIAL_ID))?)?;
+    let user = opt(value, RESPONSE_USER, UserEntity::from_value)?;
+    let credential_id = PublicKeyCredentialDescriptor::from_value(required(
+        value.map_get_int(RESPONSE_CREDENTIAL_ID),
+    )?)?;
     let public_key = opt(value, RESPONSE_PUBLIC_KEY, CoseKey::from_value)?;
     let cose_algorithm = opt(value, RESPONSE_COSE_ALGORITHM, |v| {
         v.as_int().ok_or_else(invalid)
@@ -606,7 +523,7 @@ pub fn delete_credential(
     }
     let params = Value::Map(vec![(
         Unsigned(PARAM_CREDENTIAL_ID),
-        descriptor_value(credential_id),
+        credential_id.to_value(),
     )]);
     let message = message(
         SUBCOMMAND_DELETE_CREDENTIAL,
@@ -643,11 +560,8 @@ pub fn update_user_information(
         return Err(invalid_argument());
     }
     let params = Value::Map(vec![
-        (
-            Unsigned(PARAM_CREDENTIAL_ID),
-            descriptor_value(credential_id),
-        ),
-        (Unsigned(PARAM_USER), user_value(user)),
+        (Unsigned(PARAM_CREDENTIAL_ID), credential_id.to_value()),
+        (Unsigned(PARAM_USER), user.to_value()),
     ]);
     let message = message(
         SUBCOMMAND_UPDATE_USER_INFORMATION,

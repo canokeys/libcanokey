@@ -127,7 +127,7 @@ impl PublicKeyCredentialDescriptor {
             transports: Vec::new(),
         }
     }
-    fn to_value(&self) -> Value {
+    pub(super) fn to_value(&self) -> Value {
         let mut entries = vec![
             (
                 Value::Text("type".to_owned()),
@@ -148,7 +148,7 @@ impl PublicKeyCredentialDescriptor {
         }
         Value::Map(entries)
     }
-    fn from_value(value: &Value) -> Result<Self, Error> {
+    pub(super) fn from_value(value: &Value) -> Result<Self, Error> {
         let type_ = required(value.map_get_text("type"))?
             .as_text()
             .ok_or_else(invalid)?
@@ -198,7 +198,7 @@ pub struct UserEntity {
     pub display_name: Option<String>,
 }
 impl UserEntity {
-    fn to_value(&self) -> Value {
+    pub(super) fn to_value(&self) -> Value {
         let mut entries = vec![(Value::Text("id".to_owned()), Value::Bytes(self.id.clone()))];
         if let Some(name) = &self.name {
             entries.push((Value::Text("name".to_owned()), Value::Text(name.clone())));
@@ -211,7 +211,7 @@ impl UserEntity {
         }
         Value::Map(entries)
     }
-    fn from_value(value: &Value) -> Result<Self, Error> {
+    pub(super) fn from_value(value: &Value) -> Result<Self, Error> {
         let id = required(value.map_get_text("id"))?
             .as_bytes()
             .ok_or_else(invalid)?

@@ -1,37 +1,9 @@
-#include "canokey.h"
-#include <assert.h>
-#include <string.h>
-
-static const uint8_t ok[] = {0x90, 0};
-static void feed(cnk_operation_t *op, const uint8_t *data, size_t len) {
-    uint32_t step = 0;
-    assert(cnk_operation_advance(op, data, len, &step, NULL) == CNK_OK);
-}
-static cnk_profile_t *profile(void) {
-    cnk_operation_t *op = NULL;
-    uint32_t step = 0;
-    assert(cnk_probe_device_new(CNK_PROBE_PIV, NULL, &op, NULL) == CNK_OK);
-    assert(cnk_operation_start(op, &step, NULL) == CNK_OK);
-    feed(op, ok, sizeof(ok));
-    const uint8_t fw[] = {'3','.','1','.','0',0x90,0};
-    feed(op, fw, sizeof(fw));
-    const uint8_t absent[] = {0x6d,0};
-    feed(op, absent, sizeof(absent)); feed(op, absent, sizeof(absent));
-    feed(op, ok, sizeof(ok));
-    const uint8_t version[] = {5,7,0,0x90,0}; feed(op, version, sizeof(version));
-    const uint8_t config[] = {1,0xe0,5,0x16,0xe1,0x53,0x54,0x55,0x56,0x57,0x90,0};
-    feed(op, config, sizeof(config));
-    cnk_profile_t *result = NULL;
-    assert(cnk_operation_take_profile(op, &result) == CNK_OK);
-    cnk_operation_free(op);
-    return result;
-}
-
+#include "support.h"
 
 static const uint8_t point[]={4,50,196,174,44,31,25,129,25,95,153,4,70,106,57,201,148,143,227,11,191,242,102,11,225,113,90,69,137,51,76,116,199,188,55,54,162,244,246,119,156,89,189,206,227,107,105,33,83,208,169,135,124,198,42,71,64,2,223,50,229,33,57,240,160};
 
 int main(void) {
-    cnk_profile_t *p=profile();cnk_operation_t *ops[3]={NULL,NULL,NULL};
+    cnk_profile_t *p=test_profile(FW_3_1);cnk_operation_t *ops[3]={NULL,NULL,NULL};
     uint8_t peer[65];memcpy(peer,point,65);
     cnk_sm2_input_v1 input={0};input.struct_size=sizeof(input);input.role=CNK_SM2_INITIATOR;input.key_len=16;
     input.peer_static=(cnk_bytes_t){peer,65};input.peer_ephemeral=input.peer_static;

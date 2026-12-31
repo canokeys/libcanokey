@@ -1,53 +1,7 @@
-#include "canokey.h"
-#include <assert.h>
-#include <string.h>
-
-static const uint8_t ok[] = {0x90, 0};
-static void feed(cnk_operation_t *op, const uint8_t *data, size_t len) {
-    uint32_t step = 0;
-    assert(cnk_operation_advance(op, data, len, &step, NULL) == CNK_OK);
-}
-static cnk_profile_t *profile(void) {
-    cnk_operation_t *op = NULL;
-    uint32_t step = 0;
-    assert(cnk_probe_device_new(CNK_PROBE_PIV, NULL, &op, NULL) == CNK_OK);
-    assert(cnk_operation_start(op, &step, NULL) == CNK_OK);
-    feed(op, ok, sizeof(ok));
-    const uint8_t fw[] = {'3','.','1','.','0',0x90,0};
-    feed(op, fw, sizeof(fw));
-    const uint8_t absent[] = {0x6d,0};
-    feed(op, absent, sizeof(absent)); feed(op, absent, sizeof(absent));
-    feed(op, ok, sizeof(ok));
-    const uint8_t version[] = {5,7,0,0x90,0}; feed(op, version, sizeof(version));
-    const uint8_t config[] = {1,0xe0,5,0x16,0xe1,0x53,0x54,0x55,0x56,0x57,0x90,0};
-    feed(op, config, sizeof(config));
-    cnk_profile_t *result = NULL;
-    assert(cnk_operation_take_profile(op, &result) == CNK_OK);
-    cnk_operation_free(op);
-    return result;
-}
-
-static void expect(cnk_operation_t *op,const uint8_t *cmd,size_t n) {
-    size_t length=0; assert(cnk_operation_command(op,NULL,&length)==CNK_OK&&length==n);
-    uint8_t buffer[128];length=sizeof(buffer);
-    assert(cnk_operation_command(op,buffer,&length)==CNK_OK&&length==n);
-    assert(memcmp(buffer,cmd,n)==0);
-}
-static void authenticate(cnk_operation_t *op) {
-    uint32_t step=0; assert(cnk_operation_start(op,&step,NULL)==CNK_OK);
-    const uint8_t select[]={0,0xa4,4,0,5,0xa0,0,0,3,8};expect(op,select,sizeof(select));
-    feed(op,ok,sizeof(ok));
-    const uint8_t request[]={0,0x87,0x0a,0x9b,4,0x7c,2,0x80,0};expect(op,request,sizeof(request));
-    const uint8_t witness[]={0x7c,18,0x80,16,0xdd,0xa9,0x7c,0xa4,0x86,0x4c,0xdf,0xe0,0x6e,0xaf,0x70,0xa0,0xec,0x0d,0x71,0x91,0x90,0};
-    feed(op,witness,sizeof(witness));
-    const uint8_t response[]={0,0x87,0x0a,0x9b,38,0x7c,36,0x80,16,0,0x11,0x22,0x33,0x44,0x55,0x66,0x77,0x88,0x99,0xaa,0xbb,0xcc,0xdd,0xee,0xff,0x81,16,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
-    expect(op,response,sizeof(response));
-    const uint8_t proof[]={0x7c,18,0x82,16,0x91,0x62,0x51,0x82,0x1c,0x73,0xa5,0x22,0xc3,0x96,0xd6,0x27,0x38,1,0x96,7,0x90,0};
-    feed(op,proof,sizeof(proof));
-}
+#include "support.h"
 
 int main(void) {
-    cnk_profile_t *p=profile();
+    cnk_profile_t *p=test_profile(FW_3_1);
     cnk_piv_capabilities_v1 caps={0};
     assert(cnk_profile_piv_capabilities(p,&caps)==CNK_INVALID_ARGUMENT);
     caps.struct_size=sizeof(caps);

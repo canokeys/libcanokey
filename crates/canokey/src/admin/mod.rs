@@ -12,7 +12,7 @@
 //! use canokey::compatibility::{DeviceObservations, DeviceProfile};
 //! use canokey::protocol::{ErrorKind, SecretReference, Step};
 //! // Synthetic observations for an offline transcript, not a hardware attestation.
-//! let profile = DeviceProfile::from_observations(DeviceObservations::new(b"3.1.0".to_vec()))?;
+//! let profile = DeviceProfile::from_observations(DeviceObservations::new(b"4.0.0".to_vec()))?;
 //! let pin = Pin::from_bytes(b"654321")?;
 //! let mut op = operation(&profile, Request::VerifyPin, Some(pin), Default::default())?;
 //! drop(profile);
