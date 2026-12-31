@@ -38,7 +38,7 @@ pub enum BatchRequest {
     /// Reset PIN/PUK to defaults with retry limits. Requires preceding management
     /// authentication and an immediately preceding VerifyPin request. Clears auth.
     ResetPinPukRetries {
-        /// PIN retry limit, 1..=15.
+        /// PIN retry limit, 1..=10 on 4.0.x or 1..=15 on 3.1.x.
         pin_retries: u8,
         /// PUK retry limit, 1..=15.
         puk_retries: u8,
@@ -409,7 +409,7 @@ pub fn batch(
                 BatchItem::Bytes,
             ),
             BatchRequest::VerifyPin(pin) => mapped(
-                access::prepare(command::verify_pin(&pin), options, |r| {
+                access::prepare(pin.verify_command(profile)?, options, |r| {
                     require_auth(&r, SecretReference::Pin)?;
                     if !r.data.is_empty() {
                         return Err(

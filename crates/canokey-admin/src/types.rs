@@ -247,6 +247,13 @@ pub struct Sm2Configuration {
     pub algorithm_id: i32,
 }
 impl Sm2Configuration {
+    /// Factory COSE identifiers for current 4.0.x builds. Provisioned devices
+    /// can retain earlier or custom values. Read the device before patching.
+    pub const DEFAULT_4_0: Self = Self {
+        curve_id: -65537,
+        algorithm_id: -65537,
+    };
+
     /// Parse eight bytes without applying identifier assignment policy.
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
         if bytes.len() != 8 {

@@ -46,11 +46,14 @@ pub fn credential(
     select: bool,
     options: OperationOptions,
 ) -> Result<Operation<MutationResult>, Error> {
+    require(profile)?;
     let (command, reference) = match action {
-        CredentialAction::VerifyPin(pin) => (command::verify_pin(&pin), Some(SecretReference::Pin)),
+        CredentialAction::VerifyPin(pin) => {
+            (pin.verify_command(profile)?, Some(SecretReference::Pin))
+        }
         CredentialAction::Logout => (command::logout(), None),
         CredentialAction::ChangePin { old, new } => (
-            command::change(0x24, 0x80, &old.0, &new.0),
+            command::change(0x24, 0x80, old.checked(profile)?, new.checked(profile)?),
             Some(SecretReference::Pin),
         ),
         CredentialAction::ChangePuk { old, new } => (
@@ -58,11 +61,10 @@ pub fn credential(
             Some(SecretReference::Puk),
         ),
         CredentialAction::UnblockPin { puk, new_pin } => (
-            command::change(0x2c, 0x80, &puk.0, &new_pin.0),
+            command::change(0x2c, 0x80, &puk.0, new_pin.checked(profile)?),
             Some(SecretReference::Puk),
         ),
     };
-    require(profile)?;
     let mut commands = Vec::new();
     if select {
         commands.push(super::request(command::select(), Phase::Select, None));

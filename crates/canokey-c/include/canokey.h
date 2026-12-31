@@ -184,6 +184,8 @@ cnk_status_t cnk_profile_piv_capabilities(const cnk_profile_t *,cnk_piv_capabili
 /* Classic sign/decrypt capability projection. Legacy RSA-3072/4096 and Ed25519
  * bits may reflect firmware defaults when actual configuration is unavailable. */
 cnk_status_t cnk_profile_piv_sign_decrypt_capabilities(const cnk_profile_t *,cnk_piv_capabilities_v1 *);
+/* On 4.0.x all PIV PIN submissions require 6..8 ASCII digits. Raw credential
+ * fields may include trailing FF padding. Eight-byte PUKs are binary. */
 enum { CNK_PIV_CREDENTIAL_VERIFY_PIN=1, CNK_PIV_CREDENTIAL_LOGOUT=2,
        CNK_PIV_CREDENTIAL_CHANGE_PIN=3, CNK_PIV_CREDENTIAL_CHANGE_PUK=4, CNK_PIV_CREDENTIAL_UNBLOCK_PIN=5 };
 cnk_status_t cnk_piv_credential_new(const cnk_profile_t *,uint32_t,const uint8_t *,size_t,const uint8_t *,size_t,const cnk_operation_options_v1 *,cnk_operation_t **,cnk_error_v1 *);
@@ -225,6 +227,7 @@ cnk_status_t cnk_piv_read_container_name_new(const cnk_profile_t * profile,uint3
 cnk_status_t cnk_piv_set_container_name_new(const cnk_profile_t * profile,uint32_t reference,const uint8_t * data,size_t len,const cnk_piv_access_v1 * auth,const cnk_operation_options_v1 * opts,cnk_operation_t ** out,cnk_error_v1 * error);
 cnk_status_t cnk_piv_move_key_new(const cnk_profile_t * profile,uint32_t source,uint32_t target,const cnk_piv_access_v1 * auth,const cnk_operation_options_v1 * opts,cnk_operation_t ** out,cnk_error_v1 * error);
 cnk_status_t cnk_piv_delete_key_new(const cnk_profile_t * profile,uint32_t reference,const cnk_piv_access_v1 * auth,const cnk_operation_options_v1 * opts,cnk_operation_t ** out,cnk_error_v1 * error);
+/* Restores default credentials. Limits are 1..15, except PIN 1..10 on 4.0.x. */
 cnk_status_t cnk_piv_reset_pin_puk_retries_new(const cnk_profile_t * profile,uint32_t pin_retries,uint32_t puk_retries,const cnk_piv_access_v1 * auth,const cnk_operation_options_v1 * opts,cnk_operation_t ** out,cnk_error_v1 * error);
 cnk_status_t cnk_piv_set_algorithm_config_new(const cnk_profile_t * profile,const uint8_t * data,size_t len,const cnk_piv_access_v1 * auth,const cnk_operation_options_v1 * opts,cnk_operation_t ** out,cnk_error_v1 * error);
 cnk_status_t cnk_piv_attest_new(const cnk_profile_t * profile,uint32_t reference,const cnk_operation_options_v1 * opts,cnk_operation_t ** out,cnk_error_v1 * error);
@@ -414,7 +417,9 @@ uint32_t cnk_admin_new(const cnk_profile_t *, const cnk_admin_request_v1 *,
 uint32_t cnk_operation_admin_outcome(const cnk_operation_t *, cnk_admin_outcome_v1 *);
 
 /* OATH descriptors use opaque names/secret byte spans. Zero unused fields.
- * Host authentication challenges must be fresh caller-generated random bytes. */
+ * Host authentication challenges must be fresh caller-generated random bytes.
+ * On current 4.0.x firmware, PUT replaces matching names and clears their PASS
+ * bindings. Increasing TOTP challenges must strictly exceed the stored counter. */
 enum { CNK_RESULT_OATH=16, CNK_OATH_SELECT=1, CNK_OATH_VALIDATE=2,
  CNK_OATH_LIST=3, CNK_OATH_PUT=4, CNK_OATH_DELETE=5, CNK_OATH_RENAME=6,
  CNK_OATH_CALCULATE=7, CNK_OATH_CALCULATE_ALL=8, CNK_OATH_SET_CODE=9,

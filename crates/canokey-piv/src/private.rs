@@ -14,7 +14,7 @@ pub enum SignInput {
     /// ECDSA digest or SM2 SM3(ZA || message) digest computed by the caller.
     /// ECDSA keeps the leftmost order bits and pads short values with zeros.
     Digest(SecretBytes),
-    /// Nonempty Ed25519 message. Empty messages require a separately supported
+    /// Nonempty Ed25519 or Ed448 message. Empty messages require a separately supported
     /// firmware streaming mode; this classic factory rejects them.
     Message(SecretBytes),
 }
@@ -266,12 +266,7 @@ pub(crate) fn prepare_sign(
         SignInput::Message(bytes)
             if matches!(algorithm, Algorithm::Ed25519 | Algorithm::Ed448) && !bytes.is_empty() =>
         {
-            let max_message = if algorithm == Algorithm::Ed448 {
-                544
-            } else {
-                MAX_ED25519_MESSAGE
-            };
-            if bytes.len() > max_message {
+            if bytes.len() > profile.piv_classic_eddsa_limit() {
                 return Err(Error::new(ErrorKind::LimitExceeded));
             }
             bytes

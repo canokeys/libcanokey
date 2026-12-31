@@ -131,6 +131,7 @@ fn get_info_golden_command_and_full_typed_parse() {
     assert_eq!(info.max_rp_ids_for_set_min_pin_length(), Some(4));
     assert_eq!(info.remaining_discoverable_credentials(), Some(100));
     assert_eq!(info.vendor_prototype_config_commands(), Some(&[0x40][..]));
+    assert_eq!(info.transports_for_reset(), None);
     // The raw map is retained with all 17 entries.
     assert_eq!(info.raw().as_map().unwrap().len(), 17);
 }
@@ -153,17 +154,27 @@ fn firmware_4_0_advertises_mldsa87_and_chains_its_fido_responses() {
     begin(&mut info);
     assert_command(&info, &[0x04]);
     let reply = hex(&format!(
-        "00 a4 01 81 684649444f5f325f33 03 50 {AAGUID}
-         0a 85 a263616c67383064747970656a7075626c69632d6b6579
+        "00 aa 01 81 684649444f5f325f33 03 50 {AAGUID}
+         09 82 636e6663 63757362
+         0a 87 a263616c67383064747970656a7075626c69632d6b6579
                a263616c67382f64747970656a7075626c69632d6b6579
                a263616c67383164747970656a7075626c69632d6b6579
                a263616c67383464747970656a7075626c69632d6b6579
                a263616c67382264747970656a7075626c69632d6b6579
-         0e 1a00040000"
+               a263616c673a0001000064747970656a7075626c69632d6b6579
+               a263616c67383264747970656a7075626c69632d6b6579
+         0e 190190 16 81 667061636b6564 1818 f4 181a 81 63757362
+         181d 183f 181f 83 02 03 04"
     ));
     feed_ctap_chunks(&mut info, &reply);
     let info = info.take_result().unwrap();
-    assert_eq!(info.firmware_version(), Some(0x0004_0000));
+    assert_eq!(info.firmware_version(), Some(400));
+    assert_eq!(info.transports().unwrap(), &["nfc", "usb"]);
+    assert_eq!(info.transports_for_reset().unwrap(), &["usb"]);
+    assert_eq!(info.long_touch_for_reset(), Some(false));
+    assert_eq!(info.attestation_formats().unwrap(), &["packed"]);
+    assert_eq!(info.max_pin_length(), Some(63));
+    assert_eq!(info.authenticator_config_commands().unwrap(), &[2, 3, 4]);
     assert_eq!(
         info.algorithms()
             .unwrap()
@@ -175,7 +186,9 @@ fn firmware_4_0_advertises_mldsa87_and_chains_its_fido_responses() {
             CoseAlgorithm::MlDsa44,
             CoseAlgorithm::MlDsa87,
             CoseAlgorithm::Ed448,
-            CoseAlgorithm::Es384
+            CoseAlgorithm::Es384,
+            CoseAlgorithm::Unknown(-65537),
+            CoseAlgorithm::Es384,
         ]
     );
 

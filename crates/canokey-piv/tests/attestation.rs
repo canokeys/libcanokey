@@ -170,3 +170,46 @@ fn f9_provisioning_rejects_legacy_missing_management_and_non_p256_before_io() {
         ErrorKind::InvalidArgument
     );
 }
+
+#[test]
+fn firmware_4_0_f9_requires_p384_for_both_provisioning_commands() {
+    let profile = profile_4_0();
+    let mut generate =
+        generate_attestation_key(&profile, Default::default(), access(), Default::default())
+            .unwrap();
+    authenticate(&mut generate);
+    assert_eq!(
+        generate.command().unwrap().as_bytes(),
+        hex("004700f905ac03800114")
+    );
+    let mut response = hex("7f49638661");
+    response.extend(hex(concat!(
+        "04aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7",
+        "3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f9000"
+    )));
+    assert_eq!(generate.advance(&response).unwrap(), Step::Done);
+    assert_eq!(
+        generate.take_result().unwrap().algorithm(),
+        Algorithm::EccP384
+    );
+
+    let import = |algorithm, bytes: &[u8]| {
+        import_attestation_key(
+            &profile,
+            Default::default(),
+            PrivateKeyMaterial::ec_scalar(algorithm, bytes).unwrap(),
+            Access::Existing,
+            Default::default(),
+        )
+    };
+    assert_eq!(
+        import(Algorithm::EccP256, &[1; 32]).unwrap_err().kind,
+        ErrorKind::InvalidArgument
+    );
+    let mut op = import(Algorithm::EccP384, &[1; 48]).unwrap();
+    op.start().unwrap();
+    let mut expected = hex("00fe14f9320630");
+    expected.extend([1; 48]);
+    assert_eq!(op.command().unwrap().as_bytes(), expected);
+    assert_eq!(op.advance(&hex("9000")).unwrap(), Step::Done);
+}

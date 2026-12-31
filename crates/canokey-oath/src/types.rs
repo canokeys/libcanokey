@@ -60,7 +60,7 @@ impl Kind {
 /// Owned credential insertion input. Secrets are redacted and wiped on drop.
 #[derive(Debug)]
 pub struct Credential {
-    /// Unique credential name; PUT does not silently replace an existing name.
+    /// Credential name. See [`Request::Put`] for replacement behavior.
     pub name: Name,
     /// Counter-based or time-based credential.
     pub kind: Kind,
@@ -72,7 +72,8 @@ pub struct Credential {
     pub secret: SecretBytes,
     /// Require physical presence for individual calculation.
     pub require_touch: bool,
-    /// Require increasing time challenges; allowed only for TOTP here.
+    /// Require increasing time challenges for TOTP. Current 4.0.x firmware
+    /// requires a value strictly above the stored counter, initially zero.
     pub increasing: bool,
     /// Initial 32-bit HOTP counter; must be zero for TOTP. Pinned firmware
     /// increments this counter before calculation, so the first use consumes N+1.
@@ -173,7 +174,9 @@ pub enum Request {
     Validate,
     /// List names and algorithm/type octets without calculating codes.
     List,
-    /// Insert a credential; duplicate-name status propagates.
+    /// Insert a credential. On current 4.0.x firmware a matching name replaces
+    /// the credential and its counter, clearing any PASS bindings first.
+    /// An interrupted write can leave the original credential unbound.
     Put(Credential),
     /// Delete one credential.
     Delete(Name),

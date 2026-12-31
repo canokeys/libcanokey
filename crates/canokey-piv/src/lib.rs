@@ -154,6 +154,16 @@ fn legacy_secret(bytes: &[u8]) -> Result<SecretBytes, Error> {
     Ok(SecretBytes::new(bytes.to_vec()))
 }
 impl Pin {
+    fn checked(&self, profile: &DeviceProfile) -> Result<&SecretBytes, Error> {
+        profile.validate_piv_pin(self.0.as_bytes())?;
+        Ok(&self.0)
+    }
+
+    fn verify_command(&self, profile: &DeviceProfile) -> Result<LogicalCommand, Error> {
+        self.checked(profile)?;
+        Ok(command::verify_pin(self))
+    }
+
     /// Copy the legacy PKCS#11 raw credential form: 1..=8 bytes, including FF.
     /// This explicitly preserves byte-oriented callers; applications choosing a
     /// new credential should prefer the stricter `from_bytes` constructor.
@@ -165,6 +175,7 @@ impl Pin {
     }
 
     /// Validate and copy raw credential bytes without string conversion.
+    /// Profile-aware operations additionally require ASCII digits on 4.0.x.
     ///
     /// # Errors
     /// Credential constructors return [`ErrorKind::InvalidPin`] unless length is
@@ -184,16 +195,21 @@ impl Puk {
         Ok(Self(legacy_secret(bytes)?))
     }
 
-    /// Validate and copy raw credential bytes without string conversion.
+    /// Copy a binary eight-byte PUK, including any FF bytes. Six or seven
+    /// unpadded bytes are also accepted and FF-padded on the wire.
     ///
     /// # Errors
-    /// Credential constructors return [`ErrorKind::InvalidPin`] unless length is
-    /// 6..=8 bytes and no byte is FF. Padding is applied only when encoding a command.
+    /// Returns [`ErrorKind::InvalidPin`] for any other length or an FF byte
+    /// in a short input.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        if bytes.len() == 8 {
+            return Ok(Self(SecretBytes::new(bytes.to_vec())));
+        }
         Ok(Self(secret(bytes)?))
     }
 }
-/// Largest classic Ed25519 message accepted by the audited PIV scratch buffer.
+/// Portable classic Ed25519 message limit. For the firmware-specific limit
+/// use [`DeviceProfile::piv_classic_eddsa_limit`].
 pub const MAX_ED25519_MESSAGE: usize = 512;
 /// Conservative full-message limit, including any SM2 identity bytes.
 /// Leaves room for the PIV envelope within the firmware's 16-bit input length.
@@ -310,7 +326,7 @@ pub struct PinStatus {
     pub retries_remaining: Option<u8>,
     /// Total configured attempts; currently not reported by this query.
     pub retries_total: Option<u8>,
-    /// Whether the card returned the blocked status 6983.
+    /// Whether the query returned 6983 or reported zero retries (63C0).
     pub blocked: bool,
 }
 /// Whether a successful mutation invalidates the capability snapshot.
@@ -396,14 +412,7 @@ pub mod command {
         data
     }
     /// Copy and FF-pad a PIN to eight bytes for VERIFY reference 80.
-    /// Construct SELECT followed by explicit PIN verification.
-    ///
-    /// Success returns `()` but creates no authorization token for later SELECTs.
-    /// The operation owns the PIN; it is never retried after credential failure.
-    ///
-    /// # Errors
-    /// See the [crate-level errors](crate#errors). During execution, 63Cx becomes
-    /// AuthenticationFailed with retries and PIN reference; 6983 becomes PinBlocked.
+    /// This raw builder does not validate the firmware-specific PIN format.
     pub fn verify_pin(pin: &Pin) -> LogicalCommand {
         cmd(0x20, 0, 0x80, padded(&pin.0), ExpectedLength::Absent)
     }
@@ -549,7 +558,8 @@ pub fn select(
 /// The operation owns the PIN; it is never retried after credential failure.
 ///
 /// # Errors
-/// See the [crate-level errors](crate#errors). During execution, 63Cx becomes
+/// On 4.0.x malformed PINs return [`ErrorKind::InvalidPin`] before SELECT.
+/// During execution, 63Cx becomes
 /// AuthenticationFailed with retries and PIN reference; 6983 becomes PinBlocked.
 pub fn verify_pin(
     profile: &DeviceProfile,
@@ -557,9 +567,12 @@ pub fn verify_pin(
     options: OperationOptions,
 ) -> Result<Operation<()>, Error> {
     require(profile)?;
-    make(profile, selected(command::verify_pin(&pin)), options, |r| {
-        require_auth(&r, SecretReference::Pin)
-    })
+    make(
+        profile,
+        selected(pin.verify_command(profile)?),
+        options,
+        |r| require_auth(&r, SecretReference::Pin),
+    )
 }
 /// Construct SELECT followed by an empty VERIFY status query.
 ///
@@ -574,64 +587,50 @@ pub fn get_pin_status(
     options: OperationOptions,
 ) -> Result<Operation<PinStatus>, Error> {
     require(profile)?;
-    make(profile, selected(command::pin_status()), options, |r| {
-        if !r.data.is_empty() {
-            return Err(Error::new(ErrorKind::InvalidResponse));
-        }
-        match r.status.raw() {
-            0x9000 => Ok(PinStatus {
-                verified: Some(true),
-                retries_remaining: None,
-                retries_total: None,
-                blocked: false,
-            }),
-            0x6983 => Ok(PinStatus {
-                verified: Some(false),
-                retries_remaining: Some(0),
-                retries_total: None,
-                blocked: true,
-            }),
-            sw if sw & 0xfff0 == 0x63c0 => Ok(PinStatus {
-                verified: Some(false),
-                retries_remaining: Some((sw & 15) as u8),
-                retries_total: None,
-                blocked: false,
-            }),
-            _ => Err(auth_error(r.status, SecretReference::Pin)),
-        }
-    })
+    make(
+        profile,
+        selected(command::pin_status()),
+        options,
+        parse_pin_status,
+    )
 }
-
 /// Construct an empty VERIFY status query for an already selected PIV applet.
 /// This profile-free form preserves the caller's selected transaction and does
 /// not emit SELECT or infer firmware capabilities.
 pub fn get_pin_status_selected(options: OperationOptions) -> Result<Operation<PinStatus>, Error> {
-    discovery::single(command::pin_status(), Phase::Command, options, |r| {
-        if !r.data.is_empty() {
-            return Err(Error::new(ErrorKind::InvalidResponse));
-        }
-        match r.status.raw() {
-            0x9000 => Ok(PinStatus {
-                verified: Some(true),
-                retries_remaining: None,
-                retries_total: None,
-                blocked: false,
-            }),
-            0x6983 => Ok(PinStatus {
-                verified: Some(false),
-                retries_remaining: Some(0),
-                retries_total: None,
-                blocked: true,
-            }),
-            sw if sw & 0xfff0 == 0x63c0 => Ok(PinStatus {
-                verified: Some(false),
-                retries_remaining: Some((sw & 15) as u8),
-                retries_total: None,
-                blocked: false,
-            }),
-            _ => Err(auth_error(r.status, SecretReference::Pin)),
-        }
-    })
+    discovery::single(
+        command::pin_status(),
+        Phase::Command,
+        options,
+        parse_pin_status,
+    )
+}
+
+fn parse_pin_status(r: ResponseData) -> Result<PinStatus, Error> {
+    if !r.data.is_empty() {
+        return Err(Error::new(ErrorKind::InvalidResponse));
+    }
+    match r.status.raw() {
+        0x9000 => Ok(PinStatus {
+            verified: Some(true),
+            retries_remaining: None,
+            retries_total: None,
+            blocked: false,
+        }),
+        0x6983 => Ok(PinStatus {
+            verified: Some(false),
+            retries_remaining: Some(0),
+            retries_total: None,
+            blocked: true,
+        }),
+        sw if sw & 0xfff0 == 0x63c0 => Ok(PinStatus {
+            verified: Some(false),
+            retries_remaining: Some((sw & 15) as u8),
+            retries_total: None,
+            blocked: sw == 0x63c0,
+        }),
+        _ => Err(auth_error(r.status, SecretReference::Pin)),
+    }
 }
 /// Construct SELECT followed by explicit PIV PIN logout.
 ///
@@ -659,13 +658,10 @@ pub fn change_pin(
     new: Pin,
     options: OperationOptions,
 ) -> Result<Operation<MutationResult>, Error> {
-    change_secret(
+    credential(
         profile,
-        0x24,
-        0x80,
-        &old.0,
-        &new.0,
-        SecretReference::Pin,
+        CredentialAction::ChangePin { old, new },
+        true,
         options,
     )
 }
@@ -681,13 +677,10 @@ pub fn change_puk(
     new: Puk,
     options: OperationOptions,
 ) -> Result<Operation<MutationResult>, Error> {
-    change_secret(
+    credential(
         profile,
-        0x24,
-        0x81,
-        &old.0,
-        &new.0,
-        SecretReference::Puk,
+        CredentialAction::ChangePuk { old, new },
+        true,
         options,
     )
 }
@@ -703,34 +696,11 @@ pub fn unblock_pin(
     new_pin: Pin,
     options: OperationOptions,
 ) -> Result<Operation<MutationResult>, Error> {
-    change_secret(
+    credential(
         profile,
-        0x2c,
-        0x80,
-        &puk.0,
-        &new_pin.0,
-        SecretReference::Puk,
+        CredentialAction::UnblockPin { puk, new_pin },
+        true,
         options,
-    )
-}
-fn change_secret(
-    profile: &DeviceProfile,
-    ins: u8,
-    p2: u8,
-    old: &SecretBytes,
-    new: &SecretBytes,
-    reference: SecretReference,
-    options: OperationOptions,
-) -> Result<Operation<MutationResult>, Error> {
-    require(profile)?;
-    make(
-        profile,
-        selected(command::change(ins, p2, old, new)),
-        options,
-        move |r| {
-            require_auth(&r, reference)?;
-            Ok(unchanged())
-        },
     )
 }
 /// Construct SELECT, optional PIN verification, and GET DATA.

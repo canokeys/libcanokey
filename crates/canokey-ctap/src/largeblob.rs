@@ -48,10 +48,9 @@
 //!   `M = 0xFF * 32 || h'0C00' || uint32LittleEndian(offset) ||
 //!   SHA-256(fragment)` — exactly 70 bytes, matching the firmware's `buf`
 //!   construction in `ctap_large_blobs`. Each fragment's MAC covers its own
-//!   offset and its own fragment hash. When the device has a PIN, a write
-//!   without pinUvAuthParam fails with 0x36 PUAT_REQUIRED; without a PIN no
-//!   authentication is required (pass `None`) and any keys 5/6 present are
-//!   ignored.
+//!   offset and its own fragment hash. Current 4.0.x firmware requires
+//!   pinUvAuthParam when a PIN is set or alwaysUv is enabled. Missing
+//!   authentication then fails with 0x36 PUAT_REQUIRED.
 //!
 //! The serialized large-blob array the caller passes to [`write_array`] is
 //! `contents || LEFT(SHA-256(contents), 16)`: the final 16 bytes are the
@@ -397,10 +396,9 @@ pub fn read_chunk(
 ///
 /// `token` must carry the largeBlobWrite permission
 /// ([`crate::pin::Permissions::LARGE_BLOB_WRITE`]); obtain it with
-/// [`crate::pin::get_pin_token_with_permissions`]. A device without a PIN
-/// requires no authentication: pass `None` and keys 5/6 are omitted (the
-/// firmware ignores them when no PIN is set). On a device with a PIN, an
-/// unauthenticated write fails with 0x36 PUAT_REQUIRED
+/// [`crate::pin::get_pin_token_with_permissions`]. Pass `None` to omit keys 5/6
+/// when neither a PIN nor alwaysUv is enabled. If authentication is required,
+/// an unauthenticated write fails with 0x36 PUAT_REQUIRED
 /// ([`ErrorKind::SecurityStatusNotSatisfied`]).
 ///
 /// **This replaces the stored large-blob array.** Until the accumulated size

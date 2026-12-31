@@ -27,14 +27,14 @@ pub const ML_DSA_87_PUBLIC_LEN: usize = 2592;
 /// A COSE algorithm identifier relevant to CTAP2 authenticators.
 ///
 /// Resolution accepts the aliases authenticators use in practice: ES256 is
-/// reported as -7 or fully-specified -9, Ed25519 as -8 or fully-specified
-/// -19. [`Self::id`] normalizes to the primary identifier (-7 / -8).
+/// reported as -7 or -9, ES384 as -35 or -51 and Ed25519 as -8 or -19.
+/// [`Self::id`] normalizes to the primary identifier (-7 / -35 / -8).
 /// [`Self::EcdhEsHkdf256`] (-25) is key agreement only and never signs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CoseAlgorithm {
     /// ECDSA with SHA-256 over NIST P-256 (COSE -7, also accepted as -9).
     Es256,
-    /// ECDSA with SHA-384 over NIST P-384 (COSE -35).
+    /// ECDSA with SHA-384 over NIST P-384 (COSE -35, also accepted as -51).
     Es384,
     /// Ed25519 (COSE -8, also accepted as fully-specified -19).
     Ed25519,
@@ -57,7 +57,7 @@ impl CoseAlgorithm {
     pub fn from_id(id: i64) -> Self {
         match id {
             -7 | -9 => Self::Es256,
-            -35 => Self::Es384,
+            -35 | -51 => Self::Es384,
             -8 | -19 => Self::Ed25519,
             -53 => Self::Ed448,
             -48 => Self::MlDsa44,
@@ -68,7 +68,7 @@ impl CoseAlgorithm {
         }
     }
     /// Return the canonical COSE identifier for this algorithm. Aliases
-    /// normalize: -9 becomes -7 and -19 becomes -8.
+    /// normalize -9 to -7, -51 to -35 and -19 to -8.
     pub fn id(self) -> i64 {
         match self {
             Self::Es256 => -7,
@@ -171,9 +171,16 @@ impl CoseKey {
                 .and_then(Value::as_int)
                 .ok_or_else(invalid)?,
         );
+        // Configured SM2 identifiers are private. Keep the original map, but
+        // reject private components even when the algorithm is unrecognized.
+        if matches!(kty, 1 | 2) && value.map_get_int(-4).is_some()
+            || kty == 7 && value.map_get_int(-2).is_some()
+        {
+            return Err(invalid());
+        }
         match algorithm {
             CoseAlgorithm::Es256 | CoseAlgorithm::Es384 | CoseAlgorithm::EcdhEsHkdf256 => {
-                if kty != 2 || value.map_get_int(-4).is_some() {
+                if kty != 2 {
                     return Err(invalid());
                 }
                 let crv = value
@@ -196,7 +203,7 @@ impl CoseKey {
                 }
             }
             CoseAlgorithm::Ed25519 | CoseAlgorithm::Ed448 => {
-                if kty != 1 || value.map_get_int(-4).is_some() {
+                if kty != 1 {
                     return Err(invalid());
                 }
                 let crv = value
@@ -211,7 +218,7 @@ impl CoseKey {
                 }
             }
             CoseAlgorithm::MlDsa44 | CoseAlgorithm::MlDsa65 | CoseAlgorithm::MlDsa87 => {
-                if kty != 7 || value.map_get_int(-2).is_some() {
+                if kty != 7 {
                     return Err(invalid());
                 }
                 let public = value

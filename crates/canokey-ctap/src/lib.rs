@@ -285,7 +285,7 @@ pub mod command {
 ///
 /// # Errors
 /// Returns a capability error before calling the factory when WebAuthn is
-/// unavailable. Explicit physical touch requirements are checked before
+/// unavailable. Reset transport and physical touch requirements are checked before
 /// start. Use the profile-aware long-touch factory to check before token
 /// processing as well. Propagates factory and [`Operation::with_medium`] errors.
 pub fn for_profile<T>(
@@ -296,6 +296,9 @@ pub fn for_profile<T>(
         .capability(canokey_compat::Capability::WebAuthn)
         .require()?;
     let operation = build()?;
+    if operation.requires_reset_transport() {
+        profile.check_ctap_reset_transport()?;
+    }
     if operation.requires_physical_touch() {
         profile
             .capability(canokey_compat::Capability::TouchPolicy)

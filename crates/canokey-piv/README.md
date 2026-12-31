@@ -3,8 +3,8 @@
 PIV card operations for [CanoKey](https://canokeys.org) devices: selection,
 PIN/PUK management, management-key authentication (3DES/AES), key generation and
 import, signing, RSA decryption, key agreement, ML-KEM decapsulation, and
-object/certificate I/O. Dedicated operations read and provision the P-256 F9
-attestation signer.
+object/certificate I/O. Dedicated operations read and provision the F9
+attestation signer with P-256 on 3.1.x and P-384 on 4.0.x.
 
 The crate builds and parses APDUs only; your application owns the transport and
 drives every exchange. Most applications should depend on the

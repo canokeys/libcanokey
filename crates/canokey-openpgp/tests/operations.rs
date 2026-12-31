@@ -408,3 +408,24 @@ fn reset_policies_and_input_limits() {
     )
     .is_err());
 }
+
+#[test]
+fn cancelled_uif_is_terminal_after_verifying_pw1() {
+    let p = DeviceProfile::from_observations(DeviceObservations::new(b"4.0.0".to_vec())).unwrap();
+    let mut op = begin_with_profile(
+        &p,
+        Request::Sign(Algorithm::Ed448, secret(b"m")),
+        Some(PasswordReference::Pw1Sign),
+    );
+    op.advance(&attrs(0xc1, &[0x16, 0x2b, 0x65, 0x71])).unwrap();
+    op.advance(&[0x90, 0]).unwrap();
+    let error = op.advance(&[0x66, 0]).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::ConditionsNotSatisfied);
+    assert_eq!(error.status_word.unwrap().raw(), 0x6600);
+    assert!(error.reference.is_none() && op.command().is_err());
+    let mut read = begin_with_profile(&p, Request::ReadData(0x6e), None);
+    assert_eq!(
+        read.advance(&[0x66, 0]).unwrap_err().kind,
+        ErrorKind::UnexpectedStatusWord
+    );
+}

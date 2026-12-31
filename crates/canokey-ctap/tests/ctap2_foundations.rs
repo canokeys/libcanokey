@@ -345,6 +345,28 @@ fn cose_round_trips_ed448_and_es384_and_checks_public_fields() {
 }
 
 #[test]
+fn cose_private_sm2_labels_survive_without_exposing_secret_components() {
+    let mut encoded = vec![
+        0xa5, 1, 2, 3, 0x3a, 0, 1, 0, 0, 0x20, 0x3a, 0, 1, 0, 0, 0x21, 0x58, 32,
+    ];
+    encoded.extend([0x11; 32]);
+    encoded.extend([0x22, 0x58, 32]);
+    encoded.extend([0x22; 32]);
+    let map = cbor::parse(&encoded).unwrap();
+    let key = CoseKey::from_value(&map).unwrap();
+    assert_eq!(cbor::encode(&key.to_value()).unwrap(), encoded);
+    encoded[0] = 0xa6;
+    encoded.extend([0x23, 0x58, 32]);
+    encoded.extend([0x33; 32]);
+    assert_eq!(
+        CoseKey::from_value(&cbor::parse(&encoded).unwrap())
+            .unwrap_err()
+            .kind,
+        ErrorKind::InvalidResponse
+    );
+}
+
+#[test]
 fn cose_parses_ml_dsa() {
     let cases = [
         (-48, CoseAlgorithm::MlDsa44, 1312),

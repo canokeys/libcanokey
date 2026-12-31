@@ -221,7 +221,7 @@ pub(crate) fn prepare_set_management_key(
     require(profile)?;
     profile.management_key_support(key.algorithm()).require()?;
     if touch == ManagementTouchPolicy::Always {
-        profile.capability(Capability::TouchPolicy).require()?;
+        profile.piv_touch_policy_support().require()?;
     }
     if touch == ManagementTouchPolicy::Always && key.algorithm() != ManagementKeyAlgorithm::Aes192 {
         return Err(Error::new(ErrorKind::UnsupportedFeature));

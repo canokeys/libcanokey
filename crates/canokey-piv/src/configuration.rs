@@ -217,7 +217,8 @@ pub(crate) fn prepare_move_delete(
 }
 /// Set retry limits AND reset PIN/PUK to firmware defaults (123456 / 12345678).
 /// This is a credential reset, not a counter-only change. Requires both management
-/// and PIN access; each limit is 1..=15. Firmware clears authentication before
+/// and PIN access. PIN retries are 1..=10 on 4.0.x and 1..=15 on 3.1.x.
+/// PUK retries are 1..=15. Firmware clears authentication before
 /// writing; failure can leave partially changed credentials. Clear caller caches
 /// on any attempted reset. No default credential is ever submitted by this factory.
 pub fn reset_pin_puk_retries(
@@ -239,10 +240,8 @@ pub(crate) fn prepare_retry_reset(
     puk: u8,
     options: OperationOptions,
 ) -> Result<Sequence<MutationResult>, Error> {
-    checked(profile, Capability::RetryReset, None)?;
-    if !(1..=15).contains(&pin) || !(1..=15).contains(&puk) {
-        return Err(Error::new(ErrorKind::InvalidArgument));
-    }
+    require(profile)?;
+    profile.validate_piv_retry_limits(pin, puk)?;
     access::prepare(
         command(0xfa, pin, puk, SecretBytes::default(), false),
         options,
@@ -322,7 +321,8 @@ pub(crate) fn prepare_attest(
 }
 /// Explicitly reset PIV after both PIN and PUK are already blocked. This factory
 /// never exhausts retries or tries credentials. Ordinary keys, certificates and
-/// names are removed; the attestation slot survives. Success requires reprobe;
+/// names are removed. On 4.0.x the F9 key and certificate survive while
+/// algorithm IDs, F9 policies and the label revert to defaults. Reprobe and
 /// clear credential/object caches even after uncertain I/O failure.
 pub fn reset_piv(
     profile: &DeviceProfile,

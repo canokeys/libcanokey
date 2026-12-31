@@ -66,8 +66,8 @@ pub fn read_attestation_certificate(
 }
 
 /// Owned policies for provisioning the F9 attestation signer. The algorithm is
-/// fixed to P-256; ordinary `Slot` values remain unchanged. Firmware-default
-/// policies are selected by default. No consent or certificate trust is inferred.
+/// P-256 on 3.1.x and P-384 on 4.0.x. The default leaves policy selection
+/// to firmware. No consent or certificate trust is inferred.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AttestationKeyParameters {
     /// Explicit PIN policy or the firmware default (normally Never for F9).
@@ -76,25 +76,25 @@ pub struct AttestationKeyParameters {
     pub touch_policy: TouchPolicy,
 }
 
-fn provisioning_id(profile: &DeviceProfile) -> Result<u8, Error> {
+fn provisioning(profile: &DeviceProfile) -> Result<(Algorithm, u8), Error> {
     require(profile)?;
-    profile.capability(Capability::Attestation).require()?;
-    profile
-        .key_algorithm_support(Algorithm::EccP256)
-        .require()?;
-    profile
-        .algorithm_wire_id(Algorithm::EccP256)
-        .ok_or_else(|| Error::new(ErrorKind::CapabilityUnknown))
+    let algorithm = profile.piv_attestation_algorithm()?;
+    profile.key_algorithm_support(algorithm).require()?;
+    let id = profile
+        .algorithm_wire_id(algorithm)
+        .ok_or_else(|| Error::new(ErrorKind::CapabilityUnknown))?;
+    Ok((algorithm, id))
 }
 
-/// Select PIV, authenticate management access, and generate a P-256 key in F9.
+/// Select PIV, authenticate management access, and generate the F9 key.
+/// Uses P-256 on 3.1.x and P-384 on 4.0.x.
 /// The result owns the public key; the private key stays on the device. Existing
 /// keys are replaced and existing certificates are retained. The caller must
 /// obtain overwrite consent and invalidate any old certificate/trust binding.
 /// A lost or malformed response can follow a successful write: never replay.
 ///
 /// # Errors
-/// Requires evidenced attestation and P-256 support, explicit management access,
+/// Requires evidenced attestation and signer algorithm support, explicit management access,
 /// supported policies and bounded input/output. All construction checks run
 /// before I/O; transport, authentication and card errors propagate without retry.
 pub fn generate_attestation_key(
@@ -103,11 +103,11 @@ pub fn generate_attestation_key(
     access: Access,
     options: OperationOptions,
 ) -> Result<Operation<PublicKey>, Error> {
-    let id = provisioning_id(profile)?;
+    let (algorithm, id) = provisioning(profile)?;
     write::require_management(&access)?;
     let target = keys::prepare_generate_key_at(
         profile,
-        Algorithm::EccP256,
+        algorithm,
         (id, 0xf9),
         (parameters.pin_policy, parameters.touch_policy),
         options,
@@ -115,13 +115,14 @@ pub fn generate_attestation_key(
     access::with_access(profile, access, target, options)
 }
 
-/// Select PIV, authenticate management access, and import a P-256 scalar into F9.
+/// Select PIV, authenticate management access, and import the F9 scalar.
+/// Supply P-256 on 3.1.x or P-384 on 4.0.x.
 /// The operation owns and wipes the material and encoded APDUs. Existing keys
 /// are replaced while certificates remain; callers must obtain overwrite consent
 /// and update trust/certificate bindings. No rollback or retry is performed.
 ///
 /// # Errors
-/// Non-P-256 material, unsupported/unknown firmware, missing management access,
+/// Mismatched key material, unsupported/unknown firmware, missing management access,
 /// invalid policies and input budgets fail before I/O. Authentication, card,
 /// continuation and transport failures retain their typed errors.
 pub fn import_attestation_key(
@@ -131,11 +132,11 @@ pub fn import_attestation_key(
     access: Access,
     options: OperationOptions,
 ) -> Result<Operation<MutationResult>, Error> {
-    let id = provisioning_id(profile)?;
+    let (algorithm, id) = provisioning(profile)?;
     write::require_management(&access)?;
     let target = keys::prepare_import_key_at(
         profile,
-        Algorithm::EccP256,
+        algorithm,
         (id, 0xf9),
         (parameters.pin_policy, parameters.touch_policy),
         material,

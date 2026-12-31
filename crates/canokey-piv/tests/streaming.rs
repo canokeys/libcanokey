@@ -411,3 +411,35 @@ fn batch_streaming_keeps_signature_after_later_error() {
     assert_eq!(progress.failed_index(), Some(1));
     assert!(matches!(&progress.items()[0],BatchItem::Signature(s) if s.as_bytes()==[1;64]));
 }
+
+#[test]
+fn classic_ed25519_uses_the_full_4_0_input_buffer_without_switching_nonce_mode() {
+    let classic = |p, n| {
+        sign(
+            p,
+            Slot::Signature,
+            Algorithm::Ed25519,
+            SignInput::Message(message(&vec![0x55; n])),
+            Access::Existing,
+            Default::default(),
+        )
+    };
+    let p = profile_4_0();
+    let mut op = classic(&p, 544).unwrap();
+    op.start().unwrap();
+    for cla in [0x10, 0x10, 0] {
+        assert_eq!(
+            &op.command().unwrap().as_bytes()[..4],
+            &[cla, 0x87, 0xe0, 0x9c]
+        );
+        if cla != 0 {
+            op.advance(&[0x90, 0]).unwrap();
+        }
+    }
+    assert_eq!(op.advance(&small_reply()).unwrap(), Step::Done);
+    assert_eq!(classic(&p, 545).unwrap_err().kind, ErrorKind::LimitExceeded);
+    assert_eq!(
+        classic(&profile("3.1.0"), 513).unwrap_err().kind,
+        ErrorKind::LimitExceeded
+    );
+}

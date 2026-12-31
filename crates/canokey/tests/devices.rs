@@ -212,7 +212,7 @@ fn air_oath_calculates_without_pass() {
     )
     .unwrap();
     op.start().unwrap();
-    op.advance(b"\x79\x03\x06\0\0\x71\x0812345678\x90\0")
+    op.advance(b"\x79\x03\x06\x01\0\x71\x0812345678\x90\0")
         .unwrap();
     assert_eq!(
         op.command().unwrap().as_bytes(),
@@ -356,11 +356,11 @@ fn canary_selects_by_medium_and_never_replays_ctap() {
 }
 
 #[test]
-fn air_piv_allows_key_generation_without_physical_touch() {
+fn air_uses_nfc_presence_for_piv_but_has_no_openpgp_button() {
     use canokey::compatibility::{DeviceObservations, PivApplicationVersion};
     let mut observations = DeviceObservations::new(b"4.0.0".to_vec());
     observations.model = Some("CanoKey Air".into());
-    observations.piv_version = Some(PivApplicationVersion([6, 0, 0]));
+    observations.piv_version = Some(PivApplicationVersion([6, 1, 0]));
     let profile = DeviceProfile::from_observations(observations)
         .unwrap()
         .with_medium(Nfc)
@@ -369,9 +369,51 @@ fn air_piv_allows_key_generation_without_physical_touch() {
     let generate =
         |key| piv::generate_key(&profile, key, piv::Access::Existing, Default::default());
     assert!(generate(key).is_ok());
-    key.touch_policy = piv::TouchPolicy::Always;
+    for (policy, encoded) in [(piv::TouchPolicy::Always, 2), (piv::TouchPolicy::Cached, 3)] {
+        key.touch_policy = policy;
+        let mut op = generate(key).unwrap();
+        op.start().unwrap();
+        assert_eq!(
+            op.command().unwrap().as_bytes(),
+            &[0, 0x47, 0, 0x9c, 8, 0xac, 6, 0x80, 1, 0x11, 0xab, 1, encoded]
+        );
+    }
     assert_eq!(
-        generate(key).unwrap_err().kind,
+        openpgp::operation(
+            &profile,
+            openpgp::Request::ReadData(0x7f74),
+            None,
+            Default::default()
+        )
+        .unwrap_err()
+        .kind,
         ErrorKind::UnsupportedFeature
     );
+}
+
+#[test]
+fn ctap_reset_is_limited_to_the_product_reset_transport() {
+    let reset =
+        |model, link| ctap::for_profile(&probe(model, link), || ctap::reset(Default::default()));
+    assert_eq!(
+        reset("Canary", Nfc).unwrap_err().kind,
+        ErrorKind::UnsupportedFeature
+    );
+    assert_eq!(
+        reset("Canary", Unknown).unwrap_err().kind,
+        ErrorKind::CapabilityUnknown
+    );
+    for (model, link, aid) in [
+        ("Canary", Usb, ctap::FIDO2_USB_AID),
+        ("Air", Nfc, ctap::FIDO2_AID),
+    ] {
+        let mut op = reset(model, link).unwrap();
+        op.start().unwrap();
+        assert_eq!(&op.command().unwrap().as_bytes()[5..], &aid);
+        op.advance(OK).unwrap();
+        assert_eq!(op.command().unwrap().as_bytes(), &[0x80, 0x10, 0, 0, 1, 7]);
+        let error = op.advance(&[0x27, 0x90, 0]).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::ConditionsNotSatisfied);
+        assert!(op.command().is_err());
+    }
 }

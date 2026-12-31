@@ -161,6 +161,34 @@ fn sm2_signed_patch_preserves_other_id() {
     }
 }
 #[test]
+fn current_sm2_defaults_can_replace_a_provisioned_pair_explicitly() {
+    let modern =
+        DeviceProfile::from_observations(DeviceObservations::new(b"4.0.0".to_vec())).unwrap();
+    let ids = Sm2Configuration::DEFAULT_4_0;
+    let mut op = operation(
+        &modern,
+        Request::ConfigureSm2(Sm2Patch {
+            curve_id: Some(ids.curve_id),
+            algorithm_id: Some(ids.algorithm_id),
+        }),
+        Some(pin()),
+        Default::default(),
+    )
+    .unwrap();
+    op.start().unwrap();
+    op.advance(&[0x90, 0]).unwrap();
+    op.advance(&[0x90, 0]).unwrap();
+    op.advance(&[0, 0, 0, 9, 0xff, 0xff, 0xff, 0xca, 0x90, 0])
+        .unwrap();
+    assert_eq!(
+        op.command().unwrap().as_bytes(),
+        &[0, 0x12, 0, 0, 8, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff]
+    );
+    assert_eq!(op.advance(&[0x90, 0]).unwrap(), Step::Done);
+    assert!(op.take_result().unwrap().reprobe_required);
+}
+
+#[test]
 fn sm2_reserved_algorithms_follow_the_actual_firmware() {
     let modern =
         DeviceProfile::from_observations(DeviceObservations::new(b"4.0.1".to_vec())).unwrap();

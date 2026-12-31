@@ -447,6 +447,7 @@ impl ConversationState {
 pub struct Operation<T> {
     // Static requirements for composition by profile-aware factories.
     requires_physical_touch: bool,
+    requires_reset_transport: bool,
     machine: Option<Box<dyn Machine<T>>>,
     conversation: Option<ConversationState>,
     output: Option<T>,
@@ -472,6 +473,7 @@ impl<T> Operation<T> {
     ) -> Result<Self, Error> {
         Ok(Self {
             requires_physical_touch: false,
+            requires_reset_transport: false,
             machine: Some(Box::new(machine)),
             conversation: None,
             output: None,
@@ -483,6 +485,20 @@ impl<T> Operation<T> {
             response_bytes: 0,
         })
     }
+    /// Mark an operation for reset transport checks by profile-aware factories.
+    /// This does not perform a reset or advance the operation.
+    #[doc(hidden)]
+    pub fn requiring_reset_transport(mut self) -> Self {
+        self.requires_reset_transport = true;
+        self
+    }
+
+    /// Whether this operation explicitly requests a reset transport check.
+    #[doc(hidden)]
+    pub fn requires_reset_transport(&self) -> bool {
+        self.requires_reset_transport
+    }
+
     /// Declare a physical touch requirement for profile-aware composition.
     /// This does not advance the operation or assert presence.
     #[doc(hidden)]

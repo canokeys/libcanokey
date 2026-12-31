@@ -19,7 +19,9 @@ static cnk_profile_t *profile(int modern) {
     const uint8_t absent[] = {0x6d,0};
     feed(op, absent, sizeof(absent)); feed(op, absent, sizeof(absent));
     feed(op, ok, sizeof(ok));
-    const uint8_t version[] = {5,7,0,0x90,0}; feed(op, version, sizeof(version));
+    const uint8_t version[] = {5,7,0,0x90,0};
+    const uint8_t version4[] = {6,1,0,0x90,0};
+    feed(op, modern ? version4 : version, sizeof(version));
     const uint8_t config[] = {1,0xe0,5,0x16,0xe1,0x53,0x54,0x55,0x56,0x57,0x90,0};
     const uint8_t config4[] = {1,0xe0,5,0x16,0xe1,0x53,0x15,0x54,0xe3,0xe6,0xe2,0xe5,0xe8,0xe9,0xe4,0xe7,0x90,0};
     feed(op, modern ? config4 : config, modern ? sizeof(config4) : sizeof(config));
@@ -98,6 +100,7 @@ int main(void) {
     cnk_piv_capabilities_v1 caps = {0};
     caps.struct_size = sizeof(caps);
     assert(cnk_profile_piv_capabilities(p, &caps) == CNK_OK);
+    assert(caps.max_ed25519_message == 544);
     assert(caps.algorithms & (1u << CNK_ALGORITHM_MLDSA44));
     assert(caps.algorithms & (1u << CNK_ALGORITHM_MLKEM512));
     assert(caps.algorithms & (1u << CNK_ALGORITHM_MLDSA87));

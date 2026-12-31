@@ -13,14 +13,14 @@ struct Selected<T> {
     stage: Stage,
     explicit_le: bool,
     management: Option<ManagementMachine>,
-    pin: Option<Pin>,
+    pin: Option<LogicalCommand>,
     target: Box<dyn Machine<T>>,
 }
 impl<T> Selected<T> {
     fn target_or_pin(&mut self) -> Result<Action<T>, Error> {
         if let Some(pin) = self.pin.take() {
             self.stage = Stage::Pin;
-            Ok(Action::Command(command::verify_pin(&pin)))
+            Ok(Action::Command(pin))
         } else {
             self.stage = Stage::Target;
             self.target.next(None)
@@ -116,8 +116,9 @@ pub(crate) fn with_access<T: 'static>(
     if let Some(auth) = &management {
         auth.validate(profile, options)?;
     }
-    if let Some(pin) = &pin {
-        canokey_protocol::operation::validate_command(&command::verify_pin(pin), options)?;
+    let pin = pin.map(|pin| pin.verify_command(profile)).transpose()?;
+    if let Some(command) = &pin {
+        canokey_protocol::operation::validate_command(command, options)?;
     }
     Operation::from_machine(
         Selected {

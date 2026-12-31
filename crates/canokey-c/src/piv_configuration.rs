@@ -168,7 +168,7 @@ pub unsafe extern "C" fn cnk_piv_delete_key_new(
         .map_err(|e| failure(e, error))
     })
 }
-/// Reset PIN/PUK to defaults with limits 1..15. Requires management AND PIN; clear cached credentials on attempted writes.
+/// Reset PIN/PUK to defaults with limits 1..=15 (PIN 1..=10 on 4.0.x). Requires management AND PIN; clear cached credentials on attempted writes.
 /// # Safety
 /// Follow the crate pointer/aliasing contract. profile must be live/non-NULL;
 /// all supplied input ranges/descriptors must be readable. out must be writable/
@@ -618,7 +618,7 @@ unsafe fn project_capabilities(
             unknown_algorithms: 0,
             features: 0,
             unknown_features: 0,
-            max_ed25519_message: piv::MAX_ED25519_MESSAGE as u32,
+            max_ed25519_message: profile.0.piv_classic_eddsa_limit() as u32,
             max_streaming_message: piv::MAX_STREAMING_MESSAGE as u32,
         };
         let piv_support = profile.0.capability(Capability::Piv).support;

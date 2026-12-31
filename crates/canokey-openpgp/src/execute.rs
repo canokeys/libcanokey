@@ -266,7 +266,9 @@ enum Stage {
 /// Invalid credentials/inputs, missing or wrong Access, unsupported algorithms,
 /// capability uncertainty and known encoding limits fail before execution. Runtime
 /// failures retain raw status and credential reference. OpenPGP VERIFY 6982 means
-/// authentication failure without a reported retry count. Cancel/drop perform no I/O.
+/// authentication failure without a reported retry count. A private command
+/// returning 6600 reports ConditionsNotSatisfied after cancelled or expired
+/// user interaction. Cancel/drop perform no I/O.
 pub fn operation(
     profile: &DeviceProfile,
     request: Request,
@@ -279,7 +281,7 @@ pub fn operation(
             .capability(Capability::OpenPgpRetryReset)
             .require()?,
         Request::WriteData(DataWrite::TouchPolicy(..) | DataWrite::TouchCacheTime(_))
-        | Request::ReadData(0xd6..=0xd8 | 0x0102) => {
+        | Request::ReadData(0xd6..=0xd8 | 0x0102 | 0x7f74) => {
             profile.capability(Capability::OpenPgpUif).require()?
         }
         Request::ReadData(0xfa) => profile
@@ -536,6 +538,19 @@ impl Machine<Outcome> for OpenPgp {
                 let mut e = Error::status(response.status, phase, reference);
                 if reference.is_some() && response.status.raw() == 0x6982 {
                     e.kind = ErrorKind::AuthenticationFailed;
+                }
+                if matches!(stage, Stage::Target)
+                    && response.status.raw() == 0x6600
+                    && matches!(
+                        self.request,
+                        Request::Sign(..)
+                            | Request::Authenticate(..)
+                            | Request::Decrypt(..)
+                            | Request::Derive(..)
+                    )
+                {
+                    // A cancelled or expired UIF consumes a single-use signing grant.
+                    e.kind = ErrorKind::ConditionsNotSatisfied;
                 }
                 return Err(e);
             }

@@ -278,6 +278,11 @@ pub struct AuthenticatorInfo {
     max_rp_ids_for_set_min_pin_length: Option<u64>,
     remaining_discoverable_credentials: Option<u64>,
     vendor_prototype_config_commands: Option<Vec<u64>>,
+    attestation_formats: Option<Vec<String>>,
+    long_touch_for_reset: Option<bool>,
+    transports_for_reset: Option<Vec<String>>,
+    max_pin_length: Option<u64>,
+    authenticator_config_commands: Option<Vec<u64>>,
     raw: Value,
 }
 impl AuthenticatorInfo {
@@ -359,6 +364,27 @@ impl AuthenticatorInfo {
     /// Return the vendor prototype config commands (key 21) when advertised.
     pub fn vendor_prototype_config_commands(&self) -> Option<&[u64]> {
         self.vendor_prototype_config_commands.as_deref()
+    }
+    /// Borrow advertised attestation statement formats (key 0x16).
+    pub fn attestation_formats(&self) -> Option<&[String]> {
+        self.attestation_formats.as_deref()
+    }
+    /// Whether reset requires a long press (key 0x18). Absent on NFC-only Air.
+    pub fn long_touch_for_reset(&self) -> Option<bool> {
+        self.long_touch_for_reset
+    }
+    /// Borrow transports allowed for authenticatorReset (key 0x1A).
+    /// This can be a subset of [`Self::transports`].
+    pub fn transports_for_reset(&self) -> Option<&[String]> {
+        self.transports_for_reset.as_deref()
+    }
+    /// Return the reported maximum PIN length (key 0x1D).
+    pub fn max_pin_length(&self) -> Option<u64> {
+        self.max_pin_length
+    }
+    /// Borrow supported authenticatorConfig subcommands (key 0x1F).
+    pub fn authenticator_config_commands(&self) -> Option<&[u64]> {
+        self.authenticator_config_commands.as_deref()
     }
     /// Return the raw decoded response map, including any keys this library
     /// does not type. Byte-string contents are redacted in its Debug output.
@@ -729,6 +755,11 @@ fn parse_get_info(bytes: &[u8]) -> Result<AuthenticatorInfo, Error> {
         max_rp_ids_for_set_min_pin_length: opt_uint(&value, 16)?,
         remaining_discoverable_credentials: opt_uint(&value, 20)?,
         vendor_prototype_config_commands: opt(&value, 21, uint_array)?,
+        attestation_formats: opt_text_array(&value, 0x16)?,
+        long_touch_for_reset: opt_bool(&value, 0x18)?,
+        transports_for_reset: opt_text_array(&value, 0x1a)?,
+        max_pin_length: opt_uint(&value, 0x1d)?,
+        authenticator_config_commands: opt(&value, 0x1f, uint_array)?,
         raw: value,
     })
 }
@@ -1113,8 +1144,10 @@ pub fn get_next_assertion(
 /// has no payload (any payload is [`ErrorKind::InvalidResponse`]).
 ///
 /// **This wipes all FIDO state on the device**: every credential, the PIN
-/// and all pinUvAuthTokens. Authenticators typically require the command
-/// within seconds of power-up with card-enforced presence. Failures surface
+/// and all pinUvAuthTokens. On current 4.0.x firmware send within ten seconds
+/// of power-up on a transport in [`AuthenticatorInfo::transports_for_reset`].
+/// USB requires a fresh press and release, held for at least five seconds if
+/// long touch is enabled. Air uses NFC presence. Failures can surface
 /// as 0x30 NOT_ALLOWED or 0x2F USER_ACTION_TIMEOUT (both
 /// [`ErrorKind::ConditionsNotSatisfied`]). Nothing is retried automatically.
 ///
@@ -1125,6 +1158,7 @@ pub fn reset(options: OperationOptions) -> Result<Operation<()>, Error> {
     select_then(&[COMMAND_RESET], options, |response| {
         typed(response, empty_payload)
     })
+    .map(Operation::requiring_reset_transport)
 }
 
 /// Ask the authenticator to identify itself to the user:

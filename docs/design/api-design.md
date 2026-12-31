@@ -73,6 +73,17 @@ new profile. Configuration changes or uncertain writes invalidate relevant profi
 observations; ordinary key/certificate changes invalidate application caches.
 `MutationResult::profile_effect` does not refresh either cache automatically.
 
+Only the Admin version selects the firmware series. The following values
+are observations for standard builds. Development and restricted builds
+can differ even when they report the same Admin version. See the
+[firmware changelog](../../README.md#firmware-changelog) for build differences.
+
+| Admin firmware | CTAP firmwareVersion | PIV GET VERSION | OATH SELECT |
+| --- | --- | --- | --- |
+| 4.0.0 | 400 | 6.1.0 | 6.1.0 |
+| 3.1.x | 310 or 312 | 6.0.0 | 6.0.0 |
+| 3.0.x | 201 | 5.7.0 | 6.0.0 |
+
 The library applies shared rules to each of the 3.1.x and 4.0.x release series.
 It preserves the reported firmware text, patch number and suffix. Development
 builds use their declared numeric base version, reported by
@@ -136,12 +147,34 @@ PIV EE configuration reads start at 3.0. On 3.0.x an unauthenticated read
 fails with `SecurityStatusNotSatisfied` at construction. Supply `Management`,
 `PinAndManagement` or a caller-authenticated `Existing` transaction.
 On 3.1.x and 4.0.x, reads are public and writes require management authorization.
+The library supports EE writes from 3.1. On 3.0.x, firmware also accepts
+management-authorized EE writes, but the library only exposes reads.
 
-Firmware 3.1.x uses a ten-byte EE map with default IDs E2 for ML-DSA-65 and
-E3 for ML-KEM-768. The 4.0.x map contains sixteen bytes in this order: enable,
-Ed25519, RSA-3072, RSA-4096, X25519, secp256k1, P-521, SM2, ML-DSA-65,
-ML-KEM-768, ML-DSA-44, ML-KEM-512, Ed448, X448, ML-DSA-87 and ML-KEM-1024.
-Its defaults are `01 E0 05 16 E1 53 15 54 E3 E6 E2 E5 E8 E9 E4 E7`.
+RSA-2048, P-256 and P-384 use fixed IDs `07`, `11` and `14`. The EE record
+starts with an enable byte (default `01`), followed by the extension IDs
+in the order below. Skip entries marked —. Values are hexadecimal defaults.
+Read the actual map before interpreting a stored key. In particular, the
+3.1.x default for ML-KEM-768 (`E3`) identifies ML-DSA-65 on a default 4.0.x card.
+
+| EE field | 3.0.x (7 bytes) | 3.1.x (10 bytes) | 4.0.x (16 bytes) |
+| --- | --- | --- | --- |
+| Ed25519 | E0 | E0 | E0 |
+| RSA-3072 | 05 | 05 | 05 |
+| RSA-4096 | 16 | 16 | 16 |
+| X25519 | E1 | E1 | E1 |
+| secp256k1 | 53 | 53 | 53 |
+| P-521 | — | 15 | 15 |
+| SM2 | 54 | 54 | 54 |
+| ML-DSA-65 | — | E2 | E3 |
+| ML-KEM-768 | — | E3 | E6 |
+| ML-DSA-44 | — | — | E2 |
+| ML-KEM-512 | — | — | E5 |
+| Ed448 | — | — | E8 |
+| X448 | — | — | E9 |
+| ML-DSA-87 | — | — | E4 |
+| ML-KEM-1024 | — | — | E7 |
+
+The default 4.0.x record is `01 E0 05 16 E1 53 15 54 E3 E6 E2 E5 E8 E9 E4 E7`.
 On 4.0.x, `DeviceProfile::algorithm_from_wire_id` identifies existing keys
 using a valid 16-byte map even with extensions disabled. Both GET METADATA
 and the metadata directory use this lookup. Missing, incomplete or invalid
@@ -153,7 +186,7 @@ valid IDs for disabled 4.0.x maps.
 `AlgorithmConfig::wire_id` and `DeviceProfile::algorithm_wire_id` hide disabled
 extensions. Use `key_algorithm_support` to check operation support. Generation,
 import and private-key operations still require enabled IDs on 4.0.x.
-4.0.x PIV commands use short APDUs, with chaining for permitted long inputs.
+3.1.x and 4.0.x PIV commands use short APDUs, with chaining for permitted long inputs.
 
 After an acknowledged 2.x Admin 40/07 write, callers may create a new immutable snapshot using
 `with_legacy_piv_extensions(bool)` (C: `cnk_profile_with_legacy_piv_extensions`).
@@ -194,7 +227,7 @@ credentials or silently downgrades algorithms or modes.
 | Value | Boundary |
 | --- | --- |
 | `Slot` | Primary 9A/9C/9D/9E or checked retired index 1..20 (82..95); management 9B is not an asymmetric slot |
-| `Pin` / `Puk` | Own 6..8 bytes excluding FF; pad to eight bytes on wire |
+| `Pin` / `Puk` | Own 6..8 bytes with FF padding on the wire. Eight-byte PUKs may contain any byte |
 | `PinStatus` | Verification/retry fields may be unknown; query 63Cx is data, submitted-PIN 63Cx is failure |
 | `ObjectData` | Normalized container value; proven legacy exceptions remain narrow |
 | `Certificate` | Unwrapped payload and original compression flag; no X.509 syntax/trust validation |
@@ -202,6 +235,14 @@ credentials or silently downgrades algorithms or modes.
 | `PublicKey` | RSA unsigned big-endian n/e, uncompressed SEC1 points, raw Ed/X/ML bytes; pure SPKI conversion without mathematical key validation |
 | `PrivateKeyMaterial` | Checked fixed-width scalars or typed seeds/CRT components; RSA consistency and implicit exponent 65537 remain caller responsibilities |
 | `Signature` | Algorithm and explicit encoding; original card bytes, with pure EC DER/P1363 conversions |
+
+On 4.0.x every profile-aware PIV operation checks PIN fields before I/O,
+including batch, selected credentials and explicit access. Provide 6–8 ASCII
+digits. The legacy raw form also accepts trailing FF padding. A malformed
+PIN returns `InvalidPin`. CHANGE PIN checks both PINs and RESET RETRY COUNTER
+checks only the replacement PIN. Neither grants a fresh PIN Always verification.
+A submitted credential returning 63C0 failed with zero retries remaining.
+6983 means it was already blocked. Empty VERIFY reports both as blocked.
 
 Certificate containers require exactly one nonempty 70 field, optional 71=00/01
 (absent means uncompressed), and optional empty FE. Duplicate/unknown/malformed
@@ -221,15 +262,27 @@ uses an empty context and message field 81. On 4.0.x, all three ML-DSA
 sets accept the same form, optional context field 87 (at most 255 bytes)
 before field 81, or field 88 with a 64-byte external FIPS 204 message
 representative. The request starts with empty field 82 and the signature
-returns in field 82. The three signature widths are 2420, 3309 and 4627 bytes.
-Randomized Ed25519 and Ed448 use selector FF. Classic Ed448 takes up to
-544 message bytes and both Ed448 modes return a 114-byte signature.
+returns in field 82.
+Randomized Ed25519 and Ed448 use selector FF. On 4.0.x the classic modes
+accept 1–544 message bytes. Earlier Ed25519 support retains a 512-byte
+limit. Use `piv_classic_eddsa_limit()` or the C `max_ed25519_message` field
+for the profile limit. Both Ed448 modes return a 114-byte signature.
 SM2 accepts an optional 1..32 byte identity and always starts a chain.
 Firmware TLV lengths bound the body to 65535 bytes in addition to host budgets.
 
 ML-DSA imports use tag 09 with a 32-byte seed. ML-KEM imports use tag 0A
 with a 64-byte `d || z` seed. Generation and metadata use raw public keys
 under 86 for 3.1.x and under 87 (ML-DSA) or 88 (ML-KEM) for 4.0.x.
+
+| Algorithm | Public key bytes | Signature bytes | Ciphertext bytes |
+| --- | ---: | ---: | ---: |
+| ML-DSA-44 | 1312 | 2420 | — |
+| ML-DSA-65 | 1952 | 3309 | — |
+| ML-DSA-87 | 2592 | 4627 | — |
+| ML-KEM-512 | 800 | — | 768 |
+| ML-KEM-768 | 1184 | — | 1088 |
+| ML-KEM-1024 | 1568 | — | 1568 |
+
 Ed448 and X448 import under 06, using a 57-byte seed or a 56-byte
 little-endian scalar respectively. Their raw public keys use 86.
 
@@ -237,7 +290,7 @@ RSA decrypt returns a raw modulus-sized block without unpadding. ECDH checks
 uncompressed peer points using RustCrypto. X25519 and X448 take 32 or 56
 RFC 7748 bytes under tag 85 and reject all-zero results.
 `decapsulate_with_algorithm` and `BatchRequest::DecapsulateWithAlgorithm`
-select ML-KEM-512, -768 or -1024 with 768, 1088 or 1568 ciphertext bytes.
+select ML-KEM-512, -768 or -1024 with the exact ciphertext size above.
 `decapsulate` and `BatchRequest::Decapsulate` select ML-KEM-768. Ciphertext
 uses tag 81 on 3.1.x and 86 on 4.0.x. All sets return 32 secret bytes
 under tag 82 without a KDF. Implicit rejection does not authenticate the sender.
@@ -255,11 +308,16 @@ Names are at most 78 UTF-16LE bytes without NUL/unpaired surrogates; empty clear
 an attribute. Moving/deleting keys leaves certificate objects in their original slots.
 
 `reset_pin_puk_retries` requires management then PIN and restores both credentials
-to firmware defaults; attempted writes invalidate credential caches, even on failure.
+to firmware defaults. PIN retries are 1–10 on 4.0.x and 1–15 on 3.1.x.
+PUK retries are 1–15 on both. Attempted writes invalidate credential caches,
+even on failure.
 Batch requires an immediately preceding explicit VERIFY and discards assumed
 management authorization afterward. Algorithm-configuration writes must end a Batch
 and require reprobe. `reset_piv` never exhausts retries itself; firmware requires both
-credentials already blocked. Attestation returns DER without trust verification.
+credentials already blocked. On 4.0.x both PIV reset paths restore the
+default algorithm map and F9 policies and label. They retain the F9 key
+and certificate. Reprobe before reapplying any custom IDs. Attestation
+returns DER without trust verification.
 
 Applications own file I/O, private-key decoding, CSR policy and certificate
 trust. The optional `canokey::x509` API inspects certificates without card I/O.
@@ -323,9 +381,14 @@ takes a Short or Long slot with Off, a printable ASCII password of at most
 and copy the raw dump with `cnk_operation_result_copy_bytes`.
 
 On 3.1.x and 4.0.x, CTAP SM2 configuration contains two signed big-endian i32
-identifiers. Both series reserve curves 0–8 and 256–259 and COSE algorithms
+identifiers. The 3.1.x defaults are curve `9` and algorithm `-54`.
+Current 4.0.x defaults to `-65537` for both curve and algorithm
+(`Sm2Configuration::DEFAULT_4_0`). Existing devices may retain earlier or
+custom values. Read the pair before choosing identifiers. Both series reserve
+curves 0–8 and 256–259 and COSE algorithms
 `-7`, `-8` and `-49`. Firmware 4.0.x additionally reserves `-9`, `-19`, `-35`,
-`-48`, `-50`, `-51` and `-53`. `ConfigureSm2` uses
+`-48`, `-50`, `-51` and `-53`. Later 3.x builds with ES384 also reserve
+`-35`. Check GetInfo for build-specific conflicts. `ConfigureSm2` uses
 `DeviceProfile::validate_ctap_sm2_ids` to reject reserved input with
 `InvalidArgument` before SELECT or VERIFY. It checks the merged pair after
 the read and before any write. An explicit replacement can repair an old ID.
@@ -333,9 +396,12 @@ the read and before any write. An explicit replacement can repair an old ID.
 Keyboard map commands on these series require PASS hardware and
 Admin authorization for reads and writes. INS 46 uses P1 zero and P2 zero
 for the layout or one for the 256-byte table. INS 45 chains the 256-byte
-write with the layout ID in P2. Air rejects physical touch policies for OATH,
-OpenPGP and PIV and rejects LED controls. Ordinary credential use remains
-subject to the card's own presence policy.
+write with the layout ID in P2. Air lacks physical touch and LED controls.
+On 4.0.x, `piv_touch_policy_support()` permits Always and Cached policies
+on Air, including Always for the management key. PIV checks NFC presence
+within 15 seconds of power-on for each protected operation. USB touch caching
+cannot extend this window. OATH physical touch and OpenPGP UIF remain unavailable
+on Air.
 
 ### Historical Admin layouts
 
@@ -353,8 +419,9 @@ PINs or guess credentials. Old configuration/flash reads require supplied Admin
 PIN; NFC status requires it on 3.0.0 but not from 3.0.1. Core-commit/app-usage reads
 require 3.1.x or 4.0.x.
 
-3.0.x CTAP SM2 reads return `LegacySm2Configuration`: one enable flag and eight
-uninterpreted native-layout identifier bytes. `WriteLegacySm2` copies this explicit
+3.0.x CTAP SM2 reads return `LegacySm2Configuration` with one enable flag and eight
+uninterpreted native-layout identifier bytes. The defaults are disabled,
+curve `9` and algorithm `-48`. `WriteLegacySm2` copies this explicit
 nine-byte payload. Use the eight-byte big-endian identifier patch API on 3.1.x
 and 4.0.x.
 
@@ -377,6 +444,15 @@ before calculating, so initial N produces N+1 on first use. Time steps and fresh
 randomness always come from the caller. SHA-1/256/512 calculations expose either full
 HMAC bytes or dynamic truncation; CalculateAll retains HOTP/touch markers. Optional
 decimal conversion returns secret-owned ASCII bytes without logging codes.
+
+On current 4.0.x firmware PUT replaces a same-name credential including its
+counter and properties. The card clears matching PASS bindings first. Even
+a failed replacement can leave the old credential unbound. Use SetDefault
+again for a replacement HOTP credential. Increasing TOTP requires an unsigned
+eight-byte big-endian challenge strictly greater than the stored value,
+initially zero. CALCULATE and CALCULATE ALL return 6982
+(`SecurityStatusNotSatisfied`) on replay. The card checks all eligible entries
+before the first page. After uncertain completion use a higher challenge.
 
 The conversation engine supports OATH 06/A5, not ISO GET RESPONSE. After nonempty
 9000 it may send a speculative SEND REMAINING; only an empty 6985 in that context
@@ -446,6 +522,12 @@ ECDH/X25519/X448 return raw shared bytes; peer validation and OpenPGP KDF remain
 policy. Neither private operation is retried on 6C. Import uses typed RSA CRT or EC
 scalar/seed fields, 4D/7F48/5F48 and bounded command chaining, without logging keys.
 
+On current 4.0.x firmware, cancelled or expired user interaction during
+signing, authentication, deciphering or key agreement returns 6600
+(`ConditionsNotSatisfied`). A single-use PW1 signing grant is consumed.
+On NFC, enabled UIF uses a 15-second power-on window. Air omits the
+button feature object 7F74, UIF objects D6–D8 and touch cache 0102.
+
 Certificates select their occurrence after PW3 verification and immediately before
 GET/PUT. Partial certificate/import/password/reset writes are never rolled back;
 callers invalidate affected caches even on uncertain completion. Retry reset restores
@@ -455,16 +537,17 @@ identity/trust validation. Current firmware has no KDF DO/configuration implemen
 
 ### Historical OpenPGP formats
 
-Actual firmware selects 65/6E/7A contents before 2.0 and wrapped objects from 2.0. Algorithm information
-is absent before 1.6.1, bare until 3.1, then wrapped in FA. `ReadData` preserves
-wire bytes; `parse_with_profile` and `data_object_contents` interpret these layouts
-without guessing. OpenPGP uses explicit definite BER parsing, including firmware's
-fixed-width lengths; other TLV readers keep their strict default.
+Objects 65/6E/7A return their contents before 2.0 and wrapped objects from 2.0.
+Algorithm information is absent before 1.6.1, bare through 3.0.2 and wrapped
+in FA from 3.0.3. The library expects the wrapper from 3.1. On 3.0.3,
+`parse_with_profile` and `data_object_contents` reject the unexpected wrapper.
+`ReadData` preserves the original bytes. OpenPGP accepts definite BER,
+including fixed-width lengths. Other TLV readers keep their strict default.
 
 Key operations read current attributes in 6E even when FA is unavailable.
-Advertisements and configured attributes do not authorize every operation:
-pre-2.0 RSA generation accepts only 2048 bits, P-521 requires 3.1, and digests
-shorter than the curve width require 3.1. UIF starts at 1.5.2; retry reset at 3.1.
+Pre-2.0 RSA generation accepts only 2048 bits. P-521 requires 3.1.
+Firmware 3.0.2 and 3.0.3 can left-pad short ECDSA digests, but the library
+requires full-width input until 3.1. UIF starts at 1.5.2 and retry reset at 3.1.
 Old Ed/X public-key responses have one extraneous trailing byte until 1.6.1;
 only that exact evidenced layout is normalized. On 1.3, short-Weierstrass ECDH
 returns a point; Derive extracts its fixed-width X coordinate as the shared secret.
@@ -546,6 +629,22 @@ a CTAP status byte. Raw exchanges expose it through `CtapResponse::status`.
 Typed operations classify CTAP failures in the command phase and retain the
 byte in `Error::application_status`. See [CTAP status codes](https://docs.rs/canokey-ctap/latest/canokey_ctap/status/).
 
+### Authenticator reset
+
+`AuthenticatorInfo` exposes `transports_for_reset()`, `long_touch_for_reset()`,
+`authenticator_config_commands()`, `max_pin_length()` and `attestation_formats()`
+when advertised. Missing fields remain `None`. Credential transports and reset
+transports can differ. For current 4.0.x use
+`ctap::for_profile(&profile, || ctap::reset(Default::default()))?`.
+It rejects NFC reset on Canary before SELECT. Specify the link on Canary and Air.
+An unknown product on NFC gives `CapabilityUnknown`. Profile-free factories
+cannot check product restrictions.
+
+The card admits CTAP reset within ten seconds of power-on. USB requires a
+fresh press and release, held for at least five seconds when long touch is
+enabled. Air uses a live NFC presentation and omits long-touch configuration.
+A successful reset wipes FIDO credentials, PIN and policy. Admin applet reset is separate.
+
 ### WebAuthn requests
 
 Read `get_info` before choosing algorithms or options. Use `make_credential`
@@ -553,7 +652,18 @@ for registration and `get_assertion` for authentication. Hold the connection
 exclusively until all `get_next_assertion` calls complete. The application
 constructs clientDataJSON, enforces origin and relying party policy, checks
 attestation trust and verifies assertion signatures. Unknown COSE algorithms
-retain their original CBOR maps.
+retain their original CBOR maps, excluding keys with private components.
+For configured SM2 use the raw advertised ID in `CoseAlgorithm::Unknown(id)`
+and check the returned EC2 curve against the Admin configuration. Private
+IDs do not establish a universal algorithm assignment. On 4.0.0,
+ESP256 (`-9`), ESP384 (`-51`) and Ed25519 (`-19`) resolve to ES256 (`-7`),
+ES384 (`-35`) and EdDSA (`-8`) respectively.
+Current 4.0.x registration requires provisioned P-384 packed attestation.
+
+Across 3.x and 4.0.0, GetInfo advertises up to 32 bytes per `credBlob`
+and 4096 bytes for the entire serialized large-blob array. The credential
+list limit applies to one request. Query remaining discoverable credentials
+separately when planning resident registrations.
 
 | Input | Constructor checks | Error |
 | --- | --- | --- |
@@ -568,6 +678,11 @@ enforces its stored minimum and rejects attempts to lower it.
 
 Enable `canokey/clientpin` on the facade. The standalone `canokey-ctap` crate
 enables this feature by default.
+
+On current 4.0.x firmware the idle token lifetime is 19.8 seconds for NFC
+and 30 seconds for USB. Only successful token use refreshes it, with a
+600-second absolute limit. Expiry also ends token-authorized enumeration,
+assertion continuations and large-blob uploads.
 
 - Supply a fresh random 32-byte P-256 scalar to `get_key_agreement`. Protocol
   v2 encryption also requires a fresh random 16-byte IV per call. Pass
@@ -590,7 +705,8 @@ enables this feature by default.
 - `largeblob::read_array` and `write_array` handle fragmentation. Use
   `read_chunk` to resume manually. Supply a serialized array of 17–4096
   bytes including its 16-byte truncated SHA-256 integrity trailer.
-  Writes require `Permissions::LARGE_BLOB_WRITE` when a PIN is set.
+  Writes require `Permissions::LARGE_BLOB_WRITE` when a PIN is set or
+  alwaysUv is enabled.
   The device verifies integrity before replacing the previous array.
 - To request hmac-secret support, set `MakeCredentialParams::hmac_secret`.
   This declaration works without the feature. Encrypted exchanges require
@@ -604,9 +720,10 @@ enables this feature by default.
 `ctap::u2f` uses plain ISO APDUs without a CTAP status byte. `check_only`
 returns `Ok(true)` for 6985. Invalid handles and application mismatches
 return errors. Validate the DER attestation certificate returned by
-`register` in the application. On 3.1.x, alwaysUv disables registration
-and authentication but leaves VERSION available. On 4.0.x all U2F
-commands return 6D00. Use CTAP2.
+`register` in the application. On 3.1.x builds with U2F, alwaysUv hides
+`U2F_V2` in GetInfo and disables registration and authentication while
+leaving VERSION available. Some later 3.x builds omit U2F entirely.
+On 4.0.x all U2F commands return 6D00. Use CTAP2.
 
 ## Batch
 
@@ -775,6 +892,9 @@ presence are independent. Both use the ordinary bounded metadata and
 certificate-container decoders.
 
 `generate_attestation_key` and `import_attestation_key` provision P-256
-under explicit management access and preserve the existing certificate. F9
-is outside the ordinary `Slot` API. On any attempted write, the caller owns
+on 3.1.x and P-384 on 4.0.x under explicit management access. Use
+`profile.piv_attestation_algorithm()?` before preparing the scalar. A
+mismatch returns `InvalidArgument` before I/O. Both operations retain
+the existing certificate. F9 is outside the ordinary `Slot` API.
+On any attempted write, the caller owns
 overwrite consent, cache invalidation and the certificate/trust binding.

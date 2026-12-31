@@ -938,6 +938,74 @@ impl DeviceProfile {
         }
         Ok(())
     }
+    /// Check a PIV PIN before submission. Firmware 4.0.x requires six to eight
+    /// ASCII digits with optional trailing FF padding. Older firmware accepts
+    /// the byte-oriented legacy form. PUKs are separate binary fields.
+    ///
+    /// # Errors
+    /// Returns [`ErrorKind::InvalidPin`] for an invalid length or encoding.
+    pub fn validate_piv_pin(&self, pin: &[u8]) -> Result<(), Error> {
+        if !(1..=8).contains(&pin.len()) {
+            return Err(Error::new(ErrorKind::InvalidPin));
+        }
+        if self.is_4_0_series() {
+            let digits = pin.iter().take_while(|b| b.is_ascii_digit()).count();
+            if digits < 6 || pin[digits..].iter().any(|&b| b != 0xff) {
+                return Err(Error::new(ErrorKind::InvalidPin));
+            }
+        }
+        Ok(())
+    }
+
+    /// Check retry counts before resetting PIV credentials to defaults.
+    /// The PIN limit is 10 on 4.0.x and 15 on 3.1.x. PUK limits reach 15.
+    ///
+    /// # Errors
+    /// Returns a capability error for unconfirmed retry reset support or
+    /// [`ErrorKind::InvalidArgument`] for zero or excessive counts.
+    pub fn validate_piv_retry_limits(&self, pin: u8, puk: u8) -> Result<(), Error> {
+        self.capability(Capability::RetryReset).require()?;
+        let max_pin = if self.is_4_0_series() { 10 } else { 15 };
+        if !(1..=max_pin).contains(&pin) || !(1..=15).contains(&puk) {
+            return Err(Error::new(ErrorKind::InvalidArgument));
+        }
+        Ok(())
+    }
+
+    /// Return the required F9 provisioning algorithm from actual firmware.
+    /// This does not infer an installed signer or certificate.
+    ///
+    /// # Errors
+    /// Returns a capability error without evidenced attestation support.
+    pub fn piv_attestation_algorithm(&self) -> Result<Algorithm, Error> {
+        self.capability(Capability::Attestation).require()?;
+        Ok(if self.is_4_0_series() {
+            Algorithm::EccP384
+        } else {
+            Algorithm::EccP256
+        })
+    }
+
+    /// Support for PIV Always and Cached policies, including management keys.
+    /// On 4.0.x, NFC-only devices use a bounded power-on window for presence.
+    pub fn piv_touch_policy_support(&self) -> CapabilityStatus {
+        if self.is_4_0_series() && self.kind() == DeviceKind::Air {
+            self.capability(Capability::NfcPowerOnPresence)
+        } else {
+            self.capability(Capability::TouchPolicy)
+        }
+    }
+
+    /// Maximum classic EdDSA message size in bytes, excluding the GA template.
+    /// Algorithm availability is checked separately.
+    pub fn piv_classic_eddsa_limit(&self) -> usize {
+        if self.is_4_0_series() {
+            544
+        } else {
+            512
+        }
+    }
+
     /// Whether PIV uses the 4.0.x PQC APDU field tags and ML-DSA input modes.
     /// This selects wire encoding. Callers still check algorithm support separately.
     pub fn piv_uses_new_pqc_tags(&self) -> bool {

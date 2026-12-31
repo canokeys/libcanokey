@@ -176,6 +176,28 @@ impl Device {
 }
 
 impl DeviceProfile {
+    /// Check the current link for CTAP authenticatorReset. On 4.0.x USB
+    /// products reset over USB only. NFC-only products reset over NFC.
+    /// This does not establish presence or check the card's power-on timer.
+    ///
+    /// # Errors
+    /// Returns a capability error for unavailable WebAuthn, a disallowed
+    /// transport or insufficient evidence to choose a reset transport.
+    pub fn check_ctap_reset_transport(&self) -> Result<(), Error> {
+        self.capability(Capability::WebAuthn).require()?;
+        if !self.is_4_0_series() {
+            return Ok(());
+        }
+        match (self.medium(), self.capabilities().usb) {
+            (ConnectionMedium::Usb, _) | (ConnectionMedium::Nfc, Unsupported) => Ok(()),
+            (ConnectionMedium::Nfc, Supported) => Err(Error::new(ErrorKind::UnsupportedFeature)),
+            (ConnectionMedium::Unknown, Supported) if self.capabilities().nfc == Unsupported => {
+                Ok(())
+            }
+            _ => Err(Error::new(ErrorKind::CapabilityUnknown)),
+        }
+    }
+
     /// Product family derived from the original Admin observation.
     pub fn kind(&self) -> DeviceKind {
         self.device.kind

@@ -76,7 +76,60 @@ Enable `x509` to inspect certificates or `serde` to serialize the inspection
 results. Certificate trust and validity checks belong to the application.
 [Rust API](https://docs.rs/canokey/0.2.1/canokey/) · [Certificate inspection](https://docs.rs/x509-info/0.1.1/)
 
-## Firmware 4.0.x
+## Firmware changelog
+
+Use the [Admin firmware version](docs/design/api-design.md#profiles-and-probing)
+from a fresh probe to select compatibility rules. Check CTAP `get_info` and
+the PIV algorithm map before choosing algorithms. Builds with the same
+version can differ.
+
+### Firmware 4.0.x
+
+The following changes apply to 4.0.0 compared with the 3.1.2 release.
+
+**Breaking changes**
+
+- **U2F** was removed. Legacy commands return `6D00`. Arrange another
+  sign-in method for U2F-only accounts before switching devices. Credential
+  IDs shrank from 70 to 34 bytes. Store them as opaque bytes. Older resident
+  storage layouts require fresh provisioning.
+- **PIV** expanded the [algorithm map](docs/design/api-design.md#firmware-and-piv-discovery)
+  from 10 to 16 bytes. Default IDs `E2` and `E3` changed meaning. ML-KEM
+  ciphertext moved from tag `81` to `86`. PIV reset restores the default map.
+- **FIDO2 SM2** now defaults to `-65537` for both curve and algorithm.
+  Check existing configurations before reuse. The 3.0.x algorithm ID
+  `-48` now belongs to ML-DSA-44.
+- **PIV authentication** requires 6–8 ASCII digits for the PIN and limits
+  PIN retries to 10. The PUK still allows 15 retries and accepts eight
+  arbitrary bytes. The last incorrect PIN returns `63C0`. Submitting a PIN
+  after blocking returns `6983`.
+- **Attestation** now uses P-384 for both FIDO2 packed attestation and the
+  PIV F9 signer. Provision each separately. PIV rejects ordinary private
+  operations on F9 with `6A86`.
+- **OATH PUT** now replaces a same-name credential, including its counter and
+  properties. On 3.x it returned `6985`. Check names before PUT.
+  Replacement clears PASS bindings first, even if the subsequent write
+  fails. Bind replacement HOTP credentials again with `SetDefault`.
+  Increasing TOTP rejects equal or lower challenges with `6982`, including
+  during `CalculateAll`. On 3.x the same challenge could be used again.
+
+**Added and changed**
+
+- PIV and OATH report compatibility version 6.1.0. CTAP reports firmware 400.
+- FIDO2 provides 100 logical resident slots, subject to available storage.
+  Check [reset transports](docs/design/api-design.md#authenticator-reset)
+  separately. Canary accepts CTAP reset over USB only. Air uses NFC.
+  The PIN/UV token idle timeout on NFC dropped from 30 to 19.8 seconds.
+- FIDO2, PIV and OpenPGP added Ed448. PIV and OpenPGP also added X448.
+  FIDO2 and PIV added ML-DSA-44 and ML-DSA-87. PIV added ML-KEM-512 and
+  ML-KEM-1024.
+- PIV touch policies and OpenPGP UIF on NFC require a live tap within
+  15 seconds of power-on. Air supports PIV touch policies but lacks
+  OpenPGP UIF and PASS. See the [device matrix](docs/design/api-design.md#device-compatibility-matrix).
+- Classic PIV EdDSA accepts up to 544 message bytes, up from 512 for Ed25519.
+  ML-DSA now accepts a context or a 64-byte external message representative.
+
+**Algorithm selection on 4.0.0**
 
 | Algorithm | Applet | How to select it |
 | --- | --- | --- |
@@ -85,18 +138,58 @@ results. Certificate trust and validity checks belong to the application.
 | ML-KEM-512/768/1024 | PIV | Use `decapsulate_with_algorithm` in Rust or `cnk_piv_decapsulate_with_algorithm_new` in C |
 | Ed448 | FIDO2, PIV, OpenPGP | COSE `-53` in FIDO2, or select Ed448 for signing in PIV and OpenPGP |
 | X448 | PIV, OpenPGP | Select X448 for key agreement |
-| ES384 | FIDO2 | Use COSE `-35` when listed by `getInfo` |
+| ES384 | FIDO2 | Use COSE `-35` when listed by `getInfo`. ESP384 (`-51`) resolves to ES384 |
+| SM2 | FIDO2 | Read the [configured curve and algorithm IDs](docs/design/api-design.md#admin) before registration |
 
 PIV operations using extension algorithms require enabled IDs. On 4.0.x,
 metadata and directory reads can identify stored keys from a valid 16-byte
 map even when extensions are disabled. Standard PIV IDs remain available.
 
-ML-DSA-65 signing and ML-KEM-768 decapsulation select the matching APDUs on
-3.1.x and 4.0.x. ML-KEM ciphertext lengths are 768, 1088 and 1568 bytes
-respectively, and every set returns a 32-byte shared secret.
-[Firmware compatibility](docs/design/api-design.md#profiles-and-probing)
+The library selects the matching APDUs for ML-DSA-65 and ML-KEM-768 on
+3.1.x and 4.0.x. All ML-KEM sets return a 32-byte shared secret.
+See [PIV key and response sizes](docs/design/api-design.md#authentication-and-piv-values).
 
-FIDO on 4.0.x uses CTAP2. Its U2F commands return `6D00`.
+### Firmware 3.1.x
+
+- **3.1.2** changed the direct USB FIDO AID to `F043414E4F464944`. NFC
+  retains `A0000006472F0001`, also used on USB through 3.1.1.
+  [Selection and fallback](docs/design/api-design.md#selection-and-transport)
+- **3.1.2 variants** differ in FIDO support. The release supports U2F and omits
+  ES384. The `3.1.2-fido` build limits credentials to ES256 and Ed25519.
+  Later 3.x builds reporting 3.1.2 can offer ES384 and omit U2F.
+- **FIDO2** added CTAP 2.3, ML-DSA-65, `alwaysUv`, configurable minimum PIN
+  length, long-touch reset, `hmac-secret-mc` and `thirdPartyPayment`.
+  The credential list limit rose from 8 to 16. Remaining resident capacity
+  depends on available space and reusable records.
+- **PIV** switched management authentication from 3DES to AES-192, retained
+  authorization across repeated SELECT and added short command chaining
+  for GENERAL AUTHENTICATE. Public algorithm discovery, slots `84`–`95`,
+  the metadata directory, container names, key move/delete, configurable
+  retry limits and P-256 F9 attestation became available.
+- **PIV algorithms** added P-521, ML-DSA-65, ML-KEM-768, randomized Ed25519,
+  SM2 message signing and SM2 key agreement. SM2 signatures changed from
+  DER to fixed-width `r || s`.
+- **OpenPGP** added P-521 and retry configuration. Its algorithm list
+  dropped SM2.
+- **Admin** added public configuration and flash reads, per-applet usage
+  and interface switches. CTAP SM2 configuration changed to two signed
+  big-endian identifiers.
+- **PASS and OATH** added keyboard layout mapping and OATH commands for
+  reading the device serial and requesting a PASS HMAC-SHA1 response.
+  PIV and OATH both report compatibility version 6.0.0.
+
+### Firmware 3.0.x
+
+- **3.0.3** fixed the PIV Ed25519 input length regression in 3.0.2 and
+  wrapped OpenPGP algorithm information in `FA`.
+- **3.0.2** added left padding for short OpenPGP ECDSA digests. The
+  [library's OpenPGP rules](docs/design/api-design.md#historical-openpgp-formats)
+  enable both short digests and wrapped `FA` from 3.1.
+- **3.0.1** fixed missing OATH pagination entries and a PIV Ed25519 signing
+  defect. Reading NFC status no longer required the Admin PIN.
+- **3.0.0** introduced the seven-byte PIV algorithm map, two PASS slots,
+  OATH slot binding and Admin CTAP reset. PIV reports 5.7.0 and OATH
+  reports 6.0.0. FIDO2 supports CTAP 2.1, U2F and up to 64 resident credentials.
 
 ## Run an example
 

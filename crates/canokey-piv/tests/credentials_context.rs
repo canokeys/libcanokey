@@ -154,3 +154,110 @@ fn occupied_unknown_keys_never_become_empty_slots() {
         }
     }
 }
+
+#[test]
+fn firmware_4_0_checks_pin_fields_before_any_authentication() {
+    let p = profile_4_0();
+    let valid = Pin::from_bytes(b"123456").unwrap();
+    let invalid = Pin::from_bytes(b"12345a").unwrap();
+    let puk = Puk::from_bytes(&[0xff, 0, 1, 2, 3, 4, 5, 0xff]).unwrap();
+    let opts = Default::default();
+    for malformed in [b"12345".as_slice(), b"123456\xff7", b"12345a"] {
+        let pin = Pin::from_legacy_bytes(malformed).unwrap();
+        assert_eq!(
+            verify_pin(&p, pin, opts).unwrap_err().kind,
+            ErrorKind::InvalidPin
+        );
+    }
+    assert_eq!(
+        change_pin(&p, invalid.clone(), valid.clone(), opts)
+            .unwrap_err()
+            .kind,
+        ErrorKind::InvalidPin
+    );
+    assert_eq!(
+        change_pin(&p, valid.clone(), invalid.clone(), opts)
+            .unwrap_err()
+            .kind,
+        ErrorKind::InvalidPin
+    );
+    assert_eq!(
+        unblock_pin(&p, puk.clone(), invalid.clone(), opts)
+            .unwrap_err()
+            .kind,
+        ErrorKind::InvalidPin
+    );
+    assert_eq!(
+        batch(&p, vec![BatchRequest::VerifyPin(invalid.clone())], opts)
+            .unwrap_err()
+            .kind,
+        ErrorKind::InvalidPin
+    );
+    assert_eq!(
+        read_certificate(&p, Slot::Signature, Access::Pin(invalid), opts)
+            .unwrap_err()
+            .kind,
+        ErrorKind::InvalidPin
+    );
+
+    let mut op = unblock_pin(&p, puk, valid, opts).unwrap();
+    selected(&mut op);
+    assert_eq!(
+        op.command().unwrap().as_bytes(),
+        hex("002c008010ff000102030405ff313233343536ffff")
+    );
+    let err = op.advance(&hex("63c0")).unwrap_err();
+    assert_eq!(
+        (err.kind, err.reference, err.retries_remaining),
+        (
+            ErrorKind::AuthenticationFailed,
+            Some(SecretReference::Puk),
+            Some(0)
+        )
+    );
+    assert!(op.command().is_err());
+}
+
+#[test]
+fn exhausted_pin_query_is_blocked_but_last_submission_is_a_mismatch() {
+    let p = profile_4_0();
+    for (status, kind, retries) in [
+        ("63c0", ErrorKind::AuthenticationFailed, Some(0)),
+        ("6983", ErrorKind::PinBlocked, None),
+    ] {
+        let mut op = verify_pin(
+            &p,
+            Pin::from_legacy_bytes(b"123456\xff\xff").unwrap(),
+            Default::default(),
+        )
+        .unwrap();
+        selected(&mut op);
+        let error = op.advance(&hex(status)).unwrap_err();
+        assert_eq!((error.kind, error.retries_remaining), (kind, retries));
+    }
+    let mut query = get_pin_status(&p, Default::default()).unwrap();
+    selected(&mut query);
+    let mut existing = get_pin_status_selected(Default::default()).unwrap();
+    existing.start().unwrap();
+    for mut op in [query, existing] {
+        assert_eq!(op.advance(&hex("63c0")).unwrap(), Step::Done);
+        let state = op.take_result().unwrap();
+        assert!(state.blocked);
+        assert_eq!(state.retries_remaining, Some(0));
+    }
+}
+
+#[test]
+fn firmware_4_0_caps_only_pin_retries_at_ten() {
+    let reset =
+        |p, pin, puk| reset_pin_puk_retries(p, pin, puk, Access::Existing, Default::default());
+    let p = profile_4_0();
+    let mut op = reset(&p, 10, 15).unwrap();
+    op.start().unwrap();
+    assert_eq!(op.command().unwrap().as_bytes(), hex("00fa0a0f"));
+    assert_eq!(
+        reset(&p, 11, 15).unwrap_err().kind,
+        ErrorKind::InvalidArgument
+    );
+    assert!(reset(&profile("3.1.0"), 15, 15).is_ok());
+}
