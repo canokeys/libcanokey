@@ -562,41 +562,32 @@ to 44; unrelated requests preserve the failure.
 
 ## NDEF
 
-Prefer `ndef::read_capability_with_profile`, `read_message_with_profile` and
-`write_message_with_profile`. These reject Dev, Nano and observed disabled
-NDEF before SELECT. The original profile-free forms remain available.
-The applet (AID D2 76 00 00 85 01
-01) stores one message in a Type 4 Tag style data file: bytes [0..2) hold the
-big-endian message length (NLEN), followed by NLEN message bytes. Operations
-select the applet, then select files by ID: the 15-byte capability container
-(CC, file 0xE103) and the NDEF data file selected by the ID the CC advertises
-(the Type 4 Tag CC declares the file). Reads and writes use
-explicit-offset READ/UPDATE BINARY in chunks of at most 240 bytes, negotiated
-down to the caller's exchange budgets, so no APDU chaining or extended lengths
-are required. `ndef::MAX_MESSAGE_LENGTH` is the firmware hard maximum of 1022
-bytes; `read_message` rejects an NLEN above the CC-declared maximum before any
-allocation or message read.
+Use `ndef::read_capability_with_profile`, `read_message_with_profile` and
+`write_message_with_profile` to reject Dev, Nano and observed disabled NDEF
+before SELECT. The profile-free forms perform discovery on the card.
 
-The CC parses into `NdefCapability`: the advertised NDEF file ID, the maximum
-storable message length (CC file size minus two, clamped to 1022) and a
-read-only flag taken from the CC write-access byte. `write_message` copies the
-message at construction (into a zeroizing buffer, like the read path), reads
-the CC before touching the data file, and fails before any UPDATE when the CC
-marks the file read-only (SecurityStatusNotSatisfied, the status a firmware
-write would produce) or advertises a maximum below the message length
-(LimitExceeded). It then writes a zero NLEN first, then the message chunks,
-then the real NLEN: an interrupted write leaves the file with NLEN zero
-instead of a stale length pointing at a partially updated message. A device
-that still rejects the UPDATE with 6982 maps to SecurityStatusNotSatisfied.
-This mutates device state, and a mid-write I/O failure may leave the message
-cleared; neither is replayed automatically.
+The NDEF applet (`D2 76 00 00 85 01 01`) stores one message. Its 15-byte
+capability container (file `E103`) supplies the data file ID, write access
+and file size. `NdefCapability` reports the usable capacity after subtracting
+the two-byte big-endian message length (NLEN), capped at 1022 bytes.
+READ and UPDATE BINARY use explicit offsets and short APDUs with at most
+240 bytes per chunk, subject to the caller's exchange limits.
 
-6A82 maps to UnsupportedDevice only on applet SELECT (the NDEF applet disabled
-in device configuration is indistinguishable from absent) and to NotFound on
-the CC/NDEF file selects. 6985 maps to ConditionsNotSatisfied. Malformed CCs,
-short or oversized NLEN values and short chunks fail as InvalidResponse in the
-Parsing phase, never as panics. The owned message is zeroized and redacted from
-Debug.
+Reads check NLEN against capacity before reading message bytes. Writes
+copy the input at construction. Both paths zeroize owned message buffers
+and redact them from `Debug`. A write checks capacity and access before
+clearing NLEN. An empty message needs only that update. A nonempty
+replacement writes the chunks, then commits the final NLEN. If a response
+is lost, read the message again before deciding whether to retry.
+
+| Condition | Error |
+| --- | --- |
+| Applet SELECT returns `6A82` (absent or disabled) | `UnsupportedDevice` |
+| File SELECT returns `6A82` | `NotFound` |
+| Read-only file on write or status `6982` | `SecurityStatusNotSatisfied` |
+| Write exceeds capacity | `LimitExceeded` |
+| Status `6985` | `ConditionsNotSatisfied` |
+| Malformed container, invalid NLEN or short read | `InvalidResponse` during parsing |
 
 ## CTAP
 

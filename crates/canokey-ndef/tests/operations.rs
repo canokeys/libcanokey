@@ -283,17 +283,14 @@ fn write_message_multi_chunk() {
 }
 
 #[test]
-fn write_message_empty_skips_chunks() {
-    let mut op = write_message(b"", Default::default()).unwrap();
+fn clearing_a_message_needs_only_one_length_write() {
+    let mut options = OperationOptions::default();
+    options.limits.max_exchanges = 5;
+    let mut op = write_message(b"", options).unwrap();
     op.start().unwrap();
     op.advance(&OK).unwrap();
     op.advance(&OK).unwrap();
     op.advance(&cc_response(1024, false)).unwrap();
-    op.advance(&OK).unwrap();
-    assert_eq!(
-        op.command().unwrap().as_bytes(),
-        &[0x00, 0xd6, 0x00, 0x00, 0x02, 0x00, 0x00]
-    );
     op.advance(&OK).unwrap();
     assert_eq!(
         op.command().unwrap().as_bytes(),

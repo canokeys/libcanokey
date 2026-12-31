@@ -1,25 +1,12 @@
 //! Read and replace the NDEF message stored on a CanoKey.
 //!
-//! The NDEF applet (AID `D2 76 00 00 85 01 01`) stores one NDEF message in a
-//! Type 4 Tag style data file: bytes `[0..2)` hold the big-endian message
-//! length (NLEN), followed by NLEN message bytes. Factories in this crate
-//! select the applet, read the 15-byte capability container (CC, file ID
-//! `0xE103`) and read or replace the message in the NDEF data file selected
-//! by the ID the CC advertises (Type 4 Tag: the CC declares the file), using
-//! explicit offset chunks of at most 240 bytes, so no APDU chaining or
-//! extended length support is required. The crate performs no I/O itself.
+//! With a probed device, use [`read_message_with_profile`] and
+//! [`write_message_with_profile`] to check NDEF availability before SELECT.
+//! Without a profile, use [`read_message`] and [`write_message`].
+//! Both paths select the file advertised by the capability container and
+//! transfer up to 240 bytes per command using short APDUs.
 //!
-//! Most applications should depend on the `canokey` facade crate, which
-//! re-exports this API as `canokey::ndef` alongside device probing and the
-//! other applets. Depend on `canokey-ndef` directly only when you need NDEF
-//! access without the rest of the facade.
-//!
-//! Prefer the `*_with_profile` factories to reject hardware without NDEF or
-//! an observed disabled applet before SELECT. Original factories need no profile.
-//! A failed applet SELECT reports 0x6A82 as [`ErrorKind::UnsupportedDevice`],
-//! which covers devices where the NDEF applet is disabled or absent.
-//!
-//! # Quick start: read an NDEF message
+//! # Read an NDEF message
 //!
 //! The example below drives a read against an offline transcript; on real
 //! hardware, send each command APDU over your own transport and advance with
@@ -59,21 +46,12 @@
 //! (for example UPDATE BINARY without a selected data file). Unmapped status
 //! words remain [`ErrorKind::UnexpectedStatusWord`] with the raw status.
 //!
-//! # Semantics you must know
+//! # Replacing a message
 //!
-//! - Writes are crash-consistent: [`write_message`] reads the CC first and
-//!   fails before any UPDATE when the CC marks the file read-only or
-//!   advertises a maximum below the message length. It then writes a zero
-//!   NLEN, the message chunks, and the real NLEN. A crash or connection loss
-//!   mid-write therefore leaves the file with NLEN zero (no message) instead
-//!   of a stale length pointing at a partially updated message.
-//! - The caller drives every returned [`Operation`] and owns all transport
-//!   I/O: start the operation, send each command APDU, and advance with the
-//!   complete response. Command/result getters never send commands, and
-//!   cancellation or drop never sends further commands.
-//!
-//! See `docs/design/api-design.md` in the repository for the full ownership
-//! and execution contracts.
+//! [`write_message`] checks write access and capacity before clearing the
+//! length. An empty message needs only this update. For a nonempty message,
+//! the last update commits the new length. If a response is lost, read the
+//! message again before deciding whether to retry.
 #![deny(missing_docs)]
 #![forbid(unsafe_code)]
 
@@ -172,6 +150,10 @@ fn update_binary(offset: u16, data: &[u8]) -> LogicalCommand {
     )
 }
 
+fn invalid() -> Error {
+    Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing)
+}
+
 /// Parse the 15-byte capability container into validated limits.
 ///
 /// # Errors
@@ -179,7 +161,6 @@ fn update_binary(offset: u16, data: &[u8]) -> LogicalCommand {
 /// data is exactly 15 bytes, contains the 04/06 NDEF file control TLV
 /// marker at bytes 7..9, and declares a maximum file size of at least two.
 fn parse_cc(data: &[u8]) -> Result<NdefCapability, Error> {
-    let invalid = || Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing);
     if data.len() != CC_LEN || data[7] != 0x04 || data[8] != 0x06 {
         return Err(invalid());
     }
@@ -207,192 +188,124 @@ fn write_chunk(options: &OperationOptions) -> Result<usize, Error> {
     Ok(chunk)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ReadStep {
+enum CapabilityMachine {
     SelectApplet,
     SelectCc,
     ReadCc,
-    SelectNdef,
-    ReadNlen,
-    Message,
 }
 
-struct CapabilityMachine {
-    step: ReadStep,
-}
-impl CapabilityMachine {
-    fn command(&self) -> Result<LogicalCommand, Error> {
-        match self.step {
-            ReadStep::SelectApplet => Ok(select_applet()),
-            ReadStep::SelectCc => Ok(select_file(CC_FILE_ID)),
-            ReadStep::ReadCc => Ok(read_binary(0, CC_LEN)),
-            _ => Err(Error::new(ErrorKind::ProtocolViolation)),
-        }
-    }
-}
 impl Machine<NdefCapability> for CapabilityMachine {
     fn next(&mut self, response: Option<ResponseData>) -> Result<Action<NdefCapability>, Error> {
-        if let Some(response) = response {
-            match self.step {
-                ReadStep::SelectApplet => {
-                    response.ensure_success(Phase::Select)?;
-                    self.step = ReadStep::SelectCc;
-                }
-                ReadStep::SelectCc => {
-                    response.ensure_success(Phase::Command)?;
-                    self.step = ReadStep::ReadCc;
-                }
-                ReadStep::ReadCc => {
-                    response.ensure_success(Phase::Command)?;
-                    return Ok(Action::Done(parse_cc(response.data.as_bytes())?));
-                }
-                _ => return Err(Error::new(ErrorKind::ProtocolViolation)),
+        let Some(response) = response else {
+            return Ok(Action::Command(select_applet()));
+        };
+        match self {
+            Self::SelectApplet => {
+                response.ensure_success(Phase::Select)?;
+                *self = Self::SelectCc;
+                Ok(Action::Command(select_file(CC_FILE_ID)))
+            }
+            Self::SelectCc => {
+                response.ensure_success(Phase::Command)?;
+                *self = Self::ReadCc;
+                Ok(Action::Command(read_binary(0, CC_LEN)))
+            }
+            Self::ReadCc => {
+                response.ensure_success(Phase::Command)?;
+                Ok(Action::Done(parse_cc(response.data.as_bytes())?))
             }
         }
-        Ok(Action::Command(self.command()?))
     }
+}
+
+fn command_response(response: Option<ResponseData>) -> Result<ResponseData, Error> {
+    let response = response.ok_or_else(|| Error::new(ErrorKind::ProtocolViolation))?;
+    response.ensure_success(Phase::Command)?;
+    Ok(response)
+}
+
+enum ReadStep {
+    Discover(CapabilityMachine),
+    SelectNdef { capacity: usize },
+    ReadNlen { capacity: usize },
+    Message { remaining: usize },
 }
 
 struct ReadMachine {
     step: ReadStep,
     chunk: usize,
-    file_id: u16,
-    max_message: usize,
-    offset: usize,
-    remaining: usize,
     bytes: SecretBytes,
 }
-impl ReadMachine {
-    fn command(&self) -> Result<LogicalCommand, Error> {
-        match self.step {
-            ReadStep::SelectApplet => Ok(select_applet()),
-            ReadStep::SelectCc => Ok(select_file(CC_FILE_ID)),
-            ReadStep::ReadCc => Ok(read_binary(0, CC_LEN)),
-            ReadStep::SelectNdef => Ok(select_file(self.file_id)),
-            ReadStep::ReadNlen => Ok(read_binary(0, 2)),
-            ReadStep::Message => Ok(read_binary(
-                self.offset as u16,
-                self.remaining.min(self.chunk),
-            )),
-        }
-    }
-}
+
 impl Machine<NdefMessage> for ReadMachine {
     fn next(&mut self, response: Option<ResponseData>) -> Result<Action<NdefMessage>, Error> {
-        if let Some(response) = response {
-            match self.step {
-                ReadStep::SelectApplet => {
-                    response.ensure_success(Phase::Select)?;
-                    self.step = ReadStep::SelectCc;
+        let remaining = match &mut self.step {
+            ReadStep::Discover(cc) => match cc.next(response)? {
+                Action::Command(cmd) => return Ok(Action::Command(cmd)),
+                Action::Done(capability) => {
+                    self.step = ReadStep::SelectNdef {
+                        capacity: capability.max_message_length,
+                    };
+                    return Ok(Action::Command(select_file(capability.file_id)));
                 }
-                ReadStep::SelectCc => {
-                    response.ensure_success(Phase::Command)?;
-                    self.step = ReadStep::ReadCc;
-                }
-                ReadStep::ReadCc => {
-                    response.ensure_success(Phase::Command)?;
-                    let capability = parse_cc(response.data.as_bytes())?;
-                    self.file_id = capability.file_id;
-                    self.max_message = capability.max_message_length;
-                    self.step = ReadStep::SelectNdef;
-                }
-                ReadStep::SelectNdef => {
-                    response.ensure_success(Phase::Command)?;
-                    self.step = ReadStep::ReadNlen;
-                }
-                ReadStep::ReadNlen => {
-                    response.ensure_success(Phase::Command)?;
-                    let nlen: [u8; 2] =
-                        response.data.as_bytes().try_into().map_err(|_| {
-                            Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing)
-                        })?;
-                    let nlen = u16::from_be_bytes(nlen) as usize;
-                    if nlen > self.max_message {
-                        // The card claims a message beyond its own CC limit;
-                        // do not allocate or read further.
-                        return Err(Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing));
-                    }
-                    self.remaining = nlen;
-                    self.offset = 2;
-                    self.step = ReadStep::Message;
-                    if nlen == 0 {
-                        return Ok(Action::Done(NdefMessage(SecretBytes::default())));
-                    }
-                }
-                ReadStep::Message => {
-                    response.ensure_success(Phase::Command)?;
-                    let want = self.remaining.min(self.chunk);
-                    if response.data.len() != want {
-                        return Err(Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing));
-                    }
-                    self.bytes.extend(response.data.as_bytes());
-                    self.remaining -= want;
-                    self.offset += want;
-                    if self.remaining == 0 {
-                        return Ok(Action::Done(NdefMessage(std::mem::take(&mut self.bytes))));
-                    }
-                }
+            },
+            ReadStep::SelectNdef { capacity } => {
+                command_response(response)?;
+                self.step = ReadStep::ReadNlen {
+                    capacity: *capacity,
+                };
+                return Ok(Action::Command(read_binary(0, 2)));
             }
+            ReadStep::ReadNlen { capacity } => {
+                let response = command_response(response)?;
+                let nlen = response.data.as_bytes().try_into().map_err(|_| invalid())?;
+                let length = u16::from_be_bytes(nlen) as usize;
+                if length > *capacity {
+                    return Err(invalid());
+                }
+                length
+            }
+            ReadStep::Message { remaining } => {
+                let response = command_response(response)?;
+                let want = (*remaining).min(self.chunk);
+                if response.data.len() != want {
+                    return Err(invalid());
+                }
+                self.bytes.extend(response.data.as_bytes());
+                *remaining - want
+            }
+        };
+        if remaining == 0 {
+            return Ok(Action::Done(NdefMessage(std::mem::take(&mut self.bytes))));
         }
-        Ok(Action::Command(self.command()?))
+        self.step = ReadStep::Message { remaining };
+        Ok(Action::Command(read_binary(
+            2 + self.bytes.len() as u16,
+            remaining.min(self.chunk),
+        )))
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum WriteStep {
-    SelectApplet,
-    SelectCc,
-    ReadCc,
+    Discover(CapabilityMachine),
     SelectNdef,
-    ZeroLength,
-    Message,
+    WriteChunks,
     FinalLength,
 }
 
 struct WriteMachine {
     step: WriteStep,
-    /// Owned caller message copy; zeroized on drop like the read-side result.
     message: SecretBytes,
     chunk: usize,
-    file_id: u16,
     offset: usize,
 }
-impl WriteMachine {
-    fn command(&self) -> LogicalCommand {
-        match self.step {
-            WriteStep::SelectApplet => select_applet(),
-            WriteStep::SelectCc => select_file(CC_FILE_ID),
-            WriteStep::ReadCc => read_binary(0, CC_LEN),
-            WriteStep::SelectNdef => select_file(self.file_id),
-            WriteStep::ZeroLength => update_binary(0, &[0, 0]),
-            WriteStep::Message => {
-                let take = (self.message.len() - self.offset).min(self.chunk);
-                update_binary(
-                    2 + self.offset as u16,
-                    &self.message.as_bytes()[self.offset..self.offset + take],
-                )
-            }
-            WriteStep::FinalLength => update_binary(0, &(self.message.len() as u16).to_be_bytes()),
-        }
-    }
-}
+
 impl Machine<()> for WriteMachine {
     fn next(&mut self, response: Option<ResponseData>) -> Result<Action<()>, Error> {
-        if let Some(response) = response {
-            match self.step {
-                WriteStep::SelectApplet => {
-                    response.ensure_success(Phase::Select)?;
-                    self.step = WriteStep::SelectCc;
-                }
-                WriteStep::SelectCc => {
-                    response.ensure_success(Phase::Command)?;
-                    self.step = WriteStep::ReadCc;
-                }
-                WriteStep::ReadCc => {
-                    response.ensure_success(Phase::Command)?;
-                    let capability = parse_cc(response.data.as_bytes())?;
-                    // Fail before any UPDATE: the firmware would answer the
-                    // first UPDATE BINARY with 0x6982 on a read-only file.
+        let command = match &mut self.step {
+            WriteStep::Discover(cc) => match cc.next(response)? {
+                Action::Command(cmd) => cmd,
+                Action::Done(capability) => {
                     if capability.read_only {
                         return Err(
                             Error::new(ErrorKind::SecurityStatusNotSatisfied).at(Phase::Command)
@@ -401,35 +314,39 @@ impl Machine<()> for WriteMachine {
                     if self.message.len() > capability.max_message_length {
                         return Err(Error::new(ErrorKind::LimitExceeded).at(Phase::Command));
                     }
-                    self.file_id = capability.file_id;
                     self.step = WriteStep::SelectNdef;
+                    select_file(capability.file_id)
                 }
-                WriteStep::SelectNdef => {
-                    response.ensure_success(Phase::Command)?;
-                    self.step = WriteStep::ZeroLength;
-                }
-                WriteStep::ZeroLength => {
-                    response.ensure_success(Phase::Command)?;
-                    self.step = if self.message.is_empty() {
-                        WriteStep::FinalLength
-                    } else {
-                        WriteStep::Message
-                    };
-                }
-                WriteStep::Message => {
-                    response.ensure_success(Phase::Command)?;
-                    self.offset += (self.message.len() - self.offset).min(self.chunk);
-                    if self.offset == self.message.len() {
-                        self.step = WriteStep::FinalLength;
-                    }
-                }
-                WriteStep::FinalLength => {
-                    response.ensure_success(Phase::Command)?;
-                    return Ok(Action::Done(()));
-                }
+            },
+            WriteStep::SelectNdef => {
+                command_response(response)?;
+                self.step = if self.message.is_empty() {
+                    WriteStep::FinalLength
+                } else {
+                    WriteStep::WriteChunks
+                };
+                update_binary(0, &[0, 0])
             }
-        }
-        Ok(Action::Command(self.command()))
+            WriteStep::WriteChunks if self.offset < self.message.len() => {
+                command_response(response)?;
+                let start = self.offset;
+                self.offset = (start + self.chunk).min(self.message.len());
+                update_binary(
+                    2 + start as u16,
+                    &self.message.as_bytes()[start..self.offset],
+                )
+            }
+            WriteStep::WriteChunks => {
+                command_response(response)?;
+                self.step = WriteStep::FinalLength;
+                update_binary(0, &(self.message.len() as u16).to_be_bytes())
+            }
+            WriteStep::FinalLength => {
+                command_response(response)?;
+                return Ok(Action::Done(()));
+            }
+        };
+        Ok(Action::Command(command))
     }
 }
 
@@ -451,12 +368,7 @@ pub fn read_capability(options: OperationOptions) -> Result<Operation<NdefCapabi
         return Err(Error::new(ErrorKind::LimitExceeded));
     }
     validate_command(&read_binary(0, CC_LEN), options)?;
-    Operation::from_machine(
-        CapabilityMachine {
-            step: ReadStep::SelectApplet,
-        },
-        options,
-    )
+    Operation::from_machine(CapabilityMachine::SelectApplet, options)
 }
 
 /// Read the complete NDEF message, chunking READ BINARY at 240 bytes or less.
@@ -487,12 +399,8 @@ pub fn read_message(options: OperationOptions) -> Result<Operation<NdefMessage>,
     validate_command(&read_binary(0, CC_LEN), options)?;
     Operation::from_machine(
         ReadMachine {
-            step: ReadStep::SelectApplet,
+            step: ReadStep::Discover(CapabilityMachine::SelectApplet),
             chunk,
-            file_id: 0,
-            max_message: MAX_MESSAGE_LENGTH,
-            offset: 0,
-            remaining: 0,
             bytes: SecretBytes::default(),
         },
         options,
@@ -501,25 +409,19 @@ pub fn read_message(options: OperationOptions) -> Result<Operation<NdefMessage>,
 
 /// Replace the complete NDEF message, chunking UPDATE BINARY at 240 bytes or less.
 ///
-/// The message is copied at construction (into a zeroizing buffer) and must
-/// not exceed [`MAX_MESSAGE_LENGTH`] (the firmware hard maximum). The
-/// operation selects the NDEF applet, reads and validates the CC, and fails
-/// before any UPDATE when the CC marks the file read-only
-/// ([`ErrorKind::SecurityStatusNotSatisfied`]) or advertises a maximum
-/// message length below the message ([`ErrorKind::LimitExceeded`]). It then
-/// selects the NDEF data file advertised by the CC, writes a zero NLEN first
-/// so an interrupted write leaves no stale message, writes the message from
-/// offset two in explicit offset chunks, and finally writes the real NLEN.
-///
-/// This mutates device state; an I/O failure mid-write may leave the message
-/// cleared (NLEN zero) and must not be replayed automatically.
+/// Copies the message into a zeroizing buffer. The operation checks the
+/// capability container (CC) before any UPDATE. It clears NLEN, writes
+/// the chunks from offset two and commits the new length. An empty
+/// replacement completes after clearing NLEN. After a lost response, read
+/// the message before retrying.
 ///
 /// # Errors
-/// A message longer than [`MAX_MESSAGE_LENGTH`] fails at construction with
-/// [`ErrorKind::InvalidArgument`] before any I/O, as do invalid options and
-/// exchange budgets too small for the known command sequence
-/// ([`ErrorKind::LimitExceeded`]). Card status failures during execution
-/// retain the Command phase.
+/// Construction rejects messages over [`MAX_MESSAGE_LENGTH`] with
+/// [`ErrorKind::InvalidArgument`] and insufficient exchange budgets with
+/// [`ErrorKind::LimitExceeded`]. A read-only CC returns
+/// [`ErrorKind::SecurityStatusNotSatisfied`]. A message exceeding the CC
+/// capacity returns [`ErrorKind::LimitExceeded`]. Card errors retain their
+/// status word and phase.
 pub fn write_message(message: &[u8], options: OperationOptions) -> Result<Operation<()>, Error> {
     let options = options.validate()?;
     if message.len() > MAX_MESSAGE_LENGTH {
@@ -527,7 +429,7 @@ pub fn write_message(message: &[u8], options: OperationOptions) -> Result<Operat
     }
     let chunk = write_chunk(&options)?;
     // SELECT applet/CC/NDEF file, CC read, zero NLEN, message chunks, real NLEN.
-    let exchanges = 6 + message.len().div_ceil(chunk);
+    let exchanges = 5 + message.len().div_ceil(chunk) + usize::from(!message.is_empty());
     if options.limits.max_exchanges < exchanges || options.limits.max_total_response_bytes < CC_LEN
     {
         return Err(Error::new(ErrorKind::LimitExceeded));
@@ -542,10 +444,9 @@ pub fn write_message(message: &[u8], options: OperationOptions) -> Result<Operat
     }
     Operation::from_machine(
         WriteMachine {
-            step: WriteStep::SelectApplet,
+            step: WriteStep::Discover(CapabilityMachine::SelectApplet),
             message: SecretBytes::new(message.to_vec()),
             chunk,
-            file_id: 0,
             offset: 0,
         },
         options,

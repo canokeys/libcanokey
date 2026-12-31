@@ -1,33 +1,17 @@
 # canokey-ndef
 
-NDEF message operations for CanoKey devices.
+Read or replace the single NDEF message on a CanoKey. Most applications
+can use [`canokey::ndef`](https://docs.rs/canokey)
+with a probed device profile. Use this crate directly for standalone NDEF access.
 
-This crate builds the APDU sequences that select the CanoKey NDEF applet
-(AID `D2 76 00 00 85 01 01`), read the capability container, and read or
-replace the single NDEF message stored in its Type 4 Tag style data file
-(two big-endian length bytes, then the message), in chunks of at most 240
-bytes. It performs no I/O itself: the caller owns the transport and drives
-each returned operation, and getters never send commands. Message writes are
-crash-consistent — a zero length is written before the message chunks, so a
-mid-write power loss leaves an empty message instead of a corrupt one. Use
-the `*_with_profile` factories to check NDEF availability before SELECT.
-The original profile-free operations remain available.
+Use `read_capability_with_profile` to check capacity and write access.
+`read_message_with_profile` and `write_message_with_profile` handle file
+selection and chunking. Your application exchanges the APDUs.
 
-## When to use this crate
+An empty write clears the message. If a write loses its response, read the
+message again before deciding whether to retry.
 
-Most applications should depend on the [`canokey`] facade crate instead,
-which re-exports this API as `canokey::ndef` together with device probing
-and the other applet crates. Depend on `canokey-ndef` directly only when you
-need NDEF access without the rest of the facade.
-
-[`canokey`]: https://docs.rs/canokey
-
-## Documentation and examples
-
-- API documentation: <https://docs.rs/canokey-ndef>
-- Repository examples using offline transcripts:
-  <https://github.com/canokeys/libcanokey#examples>
-- Full ownership and execution contracts: `docs/design/api-design.md` in the
-  repository.
+- [API and read example](https://docs.rs/canokey-ndef)
+- [NDEF limits and errors](https://github.com/canokeys/libcanokey/blob/main/docs/design/api-design.md#ndef)
 
 License: Apache-2.0
