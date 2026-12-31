@@ -12,10 +12,12 @@
 //!
 //! This module requires the `clientpin` feature.
 
-use crate::cbor::{self, Value};
+use crate::cbor::{self, Value, Value::Unsigned};
 use crate::pin::PinToken;
-use crate::{empty_payload, select_then, typed, PinUvAuthProtocol};
-use canokey_protocol::{Error, ErrorKind, Operation, OperationOptions};
+use crate::{empty_payload, invalid_argument, select_then, typed, PinUvAuthProtocol};
+#[cfg(doc)]
+use canokey_protocol::ErrorKind;
+use canokey_protocol::{Error, Operation, OperationOptions};
 
 const COMMAND_CONFIG: u8 = 0x0d;
 const SUBCOMMAND_TOGGLE_ALWAYS_UV: u8 = 0x02;
@@ -37,13 +39,6 @@ pub const MIN_MIN_PIN_LENGTH: u8 = crate::pin::MIN_PIN_CODE_POINTS;
 /// (`CTAP_MAX_RPIDS_FOR_SET_MIN_PIN_LENGTH`).
 pub const MAX_MIN_PIN_LENGTH_RP_IDS: usize = 4;
 
-fn invalid_argument() -> Error {
-    Error::new(ErrorKind::InvalidArgument)
-}
-fn uint(value: u64) -> Value {
-    Value::Unsigned(value)
-}
-
 // Config authenticates the 32-byte FF prefix, command, subcommand and
 // exact encoded parameters. Omit the parameter bytes when absent.
 fn message(
@@ -52,17 +47,17 @@ fn message(
     protocol: PinUvAuthProtocol,
     token: &PinToken,
 ) -> Result<Vec<u8>, Error> {
-    let mut entries = vec![(uint(1), uint(u64::from(subcommand)))];
+    let mut entries = vec![(Unsigned(1), Unsigned(u64::from(subcommand)))];
     let mut mac_input = vec![0xffu8; 32];
     mac_input.push(COMMAND_CONFIG);
     mac_input.push(subcommand);
     if let Some(params) = params {
         mac_input.extend_from_slice(&cbor::encode(&params)?);
-        entries.push((uint(2), params));
+        entries.push((Unsigned(2), params));
     }
-    entries.push((uint(3), uint(u64::from(protocol.to_u8()))));
+    entries.push((Unsigned(3), Unsigned(u64::from(protocol.to_u8()))));
     let auth = token.authenticate(protocol, &mac_input);
-    entries.push((uint(4), Value::Bytes(auth.as_bytes().to_vec())));
+    entries.push((Unsigned(4), Value::Bytes(auth.as_bytes().to_vec())));
     let mut message = vec![COMMAND_CONFIG];
     message.extend_from_slice(&cbor::encode(&Value::Map(entries))?);
     Ok(message)
@@ -132,17 +127,20 @@ pub fn set_min_pin_length(
         return Err(invalid_argument());
     }
     let mut params = vec![(
-        uint(PARAM_NEW_MIN_PIN_LENGTH),
-        uint(u64::from(new_min_pin_length)),
+        Unsigned(PARAM_NEW_MIN_PIN_LENGTH),
+        Unsigned(u64::from(new_min_pin_length)),
     )];
     if !rp_ids.is_empty() {
         params.push((
-            uint(PARAM_MIN_PIN_LENGTH_RP_IDS),
+            Unsigned(PARAM_MIN_PIN_LENGTH_RP_IDS),
             Value::Array(rp_ids.into_iter().map(Value::Text).collect()),
         ));
     }
     if let Some(force_pin_change) = force_pin_change {
-        params.push((uint(PARAM_FORCE_PIN_CHANGE), Value::Bool(force_pin_change)));
+        params.push((
+            Unsigned(PARAM_FORCE_PIN_CHANGE),
+            Value::Bool(force_pin_change),
+        ));
     }
     let message = message(
         SUBCOMMAND_SET_MIN_PIN_LENGTH,

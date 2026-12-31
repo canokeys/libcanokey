@@ -41,22 +41,17 @@
 //! response must carry exactly one of the two forms — both or neither is
 //! [`ErrorKind::InvalidResponse`].
 //!
-//! # CanoKey firmware notes
-//!
-//! The legacy preview command 0x41 maps onto the same handler; this module
-//! only emits the standardized 0x0A. An unknown credentialManagement
-//! subcommand is a firmware quirk that returns empty success, so response
-//! parsers always require their mandatory fields.
-//!
 //! This module is available with the default `clientpin` feature, which
 //! provides [`PinToken`].
 
-use crate::cbor::{self, Value};
+use crate::cbor::{self, Value, Value::Unsigned};
 use crate::cose::CoseKey;
-use crate::ctap2::{PublicKeyCredentialDescriptor, RelyingParty, UserEntity, MAX_USER_ID_LEN};
+use crate::ctap2::{opt, PublicKeyCredentialDescriptor, RelyingParty, UserEntity, MAX_USER_ID_LEN};
 use crate::pin::PinToken;
-use crate::status::CtapStatus;
-use crate::{command, empty_payload, invalid, required, select_then, typed, PinUvAuthProtocol};
+use crate::{
+    command, empty_payload, invalid, invalid_argument, required, select_then, split_status, typed,
+    PinUvAuthProtocol,
+};
 use canokey_protocol::operation::engine::{Action, Machine};
 use canokey_protocol::operation::{validate_command, ResponseData};
 use canokey_protocol::{Error, ErrorKind, Operation, OperationOptions, Phase, SecretBytes};
@@ -108,21 +103,6 @@ const RESPONSE_COSE_ALGORITHM: i64 = 0x80;
 /// CTAP2_ERR_NO_CREDENTIALS: an empty enumeration, not an error.
 const STATUS_NO_CREDENTIALS: u8 = 0x2e;
 
-fn invalid_argument() -> Error {
-    Error::new(ErrorKind::InvalidArgument)
-}
-fn uint(value: u64) -> Value {
-    Value::Unsigned(value)
-}
-
-fn opt<T>(
-    map: &Value,
-    key: i64,
-    parse: impl FnOnce(&Value) -> Result<T, Error>,
-) -> Result<Option<T>, Error> {
-    map.map_get_int(key).map(parse).transpose()
-}
-
 /// Build the complete credentialManagement message: the 0x0A command byte
 /// followed by the canonical CBOR map `{1: subCommand, 2?: params,
 /// 3: pinUvAuthProtocol, 4?: pinUvAuthParam}`.
@@ -138,16 +118,16 @@ fn message(
     protocol: PinUvAuthProtocol,
     token: Option<&PinToken>,
 ) -> Result<Vec<u8>, Error> {
-    let mut entries = vec![(uint(1), uint(u64::from(subcommand)))];
+    let mut entries = vec![(Unsigned(1), Unsigned(u64::from(subcommand)))];
     let mut mac_input = vec![subcommand];
     if let Some(params) = params {
         mac_input.extend_from_slice(&cbor::encode(&params)?);
-        entries.push((uint(2), params));
+        entries.push((Unsigned(2), params));
     }
-    entries.push((uint(3), uint(u64::from(protocol.to_u8()))));
+    entries.push((Unsigned(3), Unsigned(u64::from(protocol.to_u8()))));
     if let Some(token) = token {
         let auth = token.authenticate(protocol, &mac_input);
-        entries.push((uint(4), Value::Bytes(auth.as_bytes().to_vec())));
+        entries.push((Unsigned(4), Value::Bytes(auth.as_bytes().to_vec())));
     }
     let mut message = vec![COMMAND_CREDENTIAL_MANAGEMENT];
     message.extend_from_slice(&cbor::encode(&Value::Map(entries))?);
@@ -352,17 +332,6 @@ fn parse_credential_entry(value: &Value) -> Result<CredentialEntry, Error> {
         })?,
         cose_algorithm,
     })
-}
-
-/// Split the reassembled CTAP response into its status byte and payload.
-fn split_status(response: &ResponseData) -> Result<(CtapStatus, &[u8]), Error> {
-    response.ensure_success(Phase::Command)?;
-    let (&status, payload) = response
-        .data
-        .as_bytes()
-        .split_first()
-        .ok_or_else(|| Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing))?;
-    Ok((CtapStatus::from_raw(status), payload))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -584,9 +553,12 @@ pub fn enumerate_credentials(
     metadata_only: bool,
     options: OperationOptions,
 ) -> Result<Operation<Vec<CredentialEntry>>, Error> {
-    let mut params = vec![(uint(PARAM_RP_ID_HASH), Value::Bytes(rp_id_hash.to_vec()))];
+    let mut params = vec![(
+        Unsigned(PARAM_RP_ID_HASH),
+        Value::Bytes(rp_id_hash.to_vec()),
+    )];
     if metadata_only {
-        params.push((uint(PARAM_METADATA_ONLY), Value::Bool(true)));
+        params.push((Unsigned(PARAM_METADATA_ONLY), Value::Bool(true)));
     }
     let begin = message(
         SUBCOMMAND_ENUMERATE_CREDENTIALS_BEGIN,
@@ -636,7 +608,7 @@ pub fn delete_credential(
         return Err(invalid_argument());
     }
     let params = Value::Map(vec![(
-        uint(PARAM_CREDENTIAL_ID),
+        Unsigned(PARAM_CREDENTIAL_ID),
         descriptor_value(credential_id),
     )]);
     let message = message(
@@ -674,8 +646,11 @@ pub fn update_user_information(
         return Err(invalid_argument());
     }
     let params = Value::Map(vec![
-        (uint(PARAM_CREDENTIAL_ID), descriptor_value(credential_id)),
-        (uint(PARAM_USER), user_value(user)),
+        (
+            Unsigned(PARAM_CREDENTIAL_ID),
+            descriptor_value(credential_id),
+        ),
+        (Unsigned(PARAM_USER), user_value(user)),
     ]);
     let message = message(
         SUBCOMMAND_UPDATE_USER_INFORMATION,

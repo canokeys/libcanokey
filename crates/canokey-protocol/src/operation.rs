@@ -448,6 +448,7 @@ pub struct Operation<T> {
     // Static requirements for composition by profile-aware factories.
     requires_physical_touch: bool,
     requires_reset_transport: bool,
+    bound_medium: Option<ConnectionMedium>,
     machine: Option<Box<dyn Machine<T>>>,
     conversation: Option<ConversationState>,
     output: Option<T>,
@@ -474,6 +475,7 @@ impl<T> Operation<T> {
         Ok(Self {
             requires_physical_touch: false,
             requires_reset_transport: false,
+            bound_medium: None,
             machine: Some(Box::new(machine)),
             conversation: None,
             output: None,
@@ -514,16 +516,30 @@ impl<T> Operation<T> {
         self.requires_physical_touch
     }
 
+    /// Apply the link checked by a profile-aware factory and prevent later changes.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::with_medium`].
+    #[doc(hidden)]
+    pub fn bind_medium(self, medium: ConnectionMedium) -> Result<Self, Error> {
+        let mut op = self.with_medium(medium)?;
+        op.bound_medium = Some(medium);
+        Ok(op)
+    }
+
     /// Set the link for a newly constructed probe or standalone CTAP operation.
     /// This consumes the operation without starting it. Profile-based applet
     /// constructors instead take their link from the profile at construction.
     ///
     /// # Errors
-    /// Returns InvalidArgument for operations without link negotiation and
-    /// OperationStateError after start or cancellation.
+    /// Returns InvalidArgument for operations without link negotiation or a
+    /// link conflicting with a profile. Returns OperationStateError after start or cancellation.
     pub fn with_medium(mut self, medium: ConnectionMedium) -> Result<Self, Error> {
         if self.state != OperationState::Created {
             return Err(state_error());
+        }
+        if self.bound_medium.is_some_and(|bound| bound != medium) {
+            return Err(Error::new(ErrorKind::InvalidArgument));
         }
         self.machine
             .as_mut()

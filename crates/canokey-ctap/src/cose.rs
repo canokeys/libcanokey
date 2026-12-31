@@ -1,21 +1,12 @@
 //! COSE key format parsing and encoding for CTAP2 (RFC 9052 labels).
 //!
-//! This module only parses and validates key *formats*: key type, curve,
-//! algorithm labels and exact coordinate/key widths. Consistent with the
-//! workspace certificate-inspection rule, it enforces no trust, validity or
-//! attestation policy, and it never handles private key material — a COSE
-//! map carrying a private-key label (-4 for EC2/OKP, -2 for AKP) is
-//! rejected outright.
-//!
-//! Unknown algorithms are preserved losslessly as the original CBOR map so
-//! callers can pass them through to their own policy.
+//! Parsing checks key types, curves and encoded lengths. The caller verifies
+//! points, signatures and attestation trust. Unknown algorithms retain their
+//! CBOR map after checks for known private and symmetric key fields.
 
 use crate::cbor::Value;
-use canokey_protocol::{Error, ErrorKind, Phase};
-
-fn invalid() -> Error {
-    Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing)
-}
+use crate::invalid;
+use canokey_protocol::Error;
 
 /// Public-key length in bytes for ML-DSA-44 (COSE algorithm -48).
 pub const ML_DSA_44_PUBLIC_LEN: usize = 1312;
@@ -149,33 +140,31 @@ impl CoseKey {
     /// Labels 1 (kty) and 3 (alg) are required integers. For resolved
     /// algorithms the key-type-specific labels are checked: EC2 keys need
     /// crv (-1) = 1 or 2 and 32- or 48-byte x (-2)/y (-3). OKP keys need
-    /// crv (-1) = 6 or 7 and a 32- or 57-byte x (-2). AKP keys need the public key (-1) at the exact
-    /// ML-DSA length. Presence of private-key labels (-4 for EC2/OKP, -2
-    /// for AKP) is an error. Unresolved algorithms are returned as
-    /// [`CoseKey::Unknown`] with the original map preserved.
+    /// crv (-1) = 6 or 7 and a 32- or 57-byte x (-2). AKP keys need a
+    /// public key (-1) of the exact ML-DSA length. Symmetric keys and private
+    /// EC2, OKP, RSA and AKP fields are rejected even for unknown algorithms.
+    /// Other unresolved algorithms retain the original map in [`CoseKey::Unknown`].
     ///
     /// # Errors
     /// Structural, label or width violations fail as
-    /// [`ErrorKind::InvalidResponse`] in [`Phase::Parsing`].
+    /// [`canokey_protocol::ErrorKind::InvalidResponse`] in [`canokey_protocol::Phase::Parsing`].
     pub fn from_value(value: &Value) -> Result<Self, Error> {
-        if value.as_map().is_none() {
-            return Err(invalid());
-        }
-        let kty = value
-            .map_get_int(1)
-            .and_then(Value::as_int)
-            .ok_or_else(invalid)?;
-        let algorithm = CoseAlgorithm::from_id(
+        let integer = |label| {
             value
-                .map_get_int(3)
+                .map_get_int(label)
                 .and_then(Value::as_int)
-                .ok_or_else(invalid)?,
-        );
-        // Configured SM2 identifiers are private. Keep the original map, but
-        // reject private components even when the algorithm is unrecognized.
-        if matches!(kty, 1 | 2) && value.map_get_int(-4).is_some()
-            || kty == 7 && value.map_get_int(-2).is_some()
-        {
+                .ok_or_else(invalid)
+        };
+        let kty = integer(1)?;
+        let algorithm = CoseAlgorithm::from_id(integer(3)?);
+        let private = match kty {
+            1 | 2 => value.map_get_int(-4).is_some(), // OKP or EC2 d
+            3 => (-12..=-3).any(|label| value.map_get_int(label).is_some()), // RSA private parameters
+            4 => true,                                                       // symmetric
+            7 => value.map_get_int(-2).is_some(),                            // AKP private key
+            _ => false,
+        };
+        if private {
             return Err(invalid());
         }
         match algorithm {
@@ -183,10 +172,7 @@ impl CoseKey {
                 if kty != 2 {
                     return Err(invalid());
                 }
-                let crv = value
-                    .map_get_int(-1)
-                    .and_then(Value::as_int)
-                    .ok_or_else(invalid)?;
+                let crv = integer(-1)?;
                 let x = value.map_get_int(-2);
                 let y = value.map_get_int(-3);
                 match (algorithm, crv) {
@@ -206,10 +192,7 @@ impl CoseKey {
                 if kty != 1 {
                     return Err(invalid());
                 }
-                let crv = value
-                    .map_get_int(-1)
-                    .and_then(Value::as_int)
-                    .ok_or_else(invalid)?;
+                let crv = integer(-1)?;
                 let x = value.map_get_int(-2);
                 match (algorithm, crv) {
                     (CoseAlgorithm::Ed25519, 6) => Ok(Self::Ed25519 { x: fixed_bytes(x)? }),

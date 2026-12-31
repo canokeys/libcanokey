@@ -9,7 +9,8 @@
 
 use crate::cbor::{self, Value};
 use crate::cose::CoseKey;
-use canokey_protocol::{Error, ErrorKind, Phase};
+use crate::invalid;
+use canokey_protocol::Error;
 
 /// Minimum byte length of a valid `authenticatorData` (no AT/ED sections).
 pub const MIN_LEN: usize = 37;
@@ -17,10 +18,6 @@ pub const MIN_LEN: usize = 37;
 pub const MAX_LEN: usize = 65536;
 /// Maximum accepted credential ID length inside attested credential data.
 pub const MAX_CREDENTIAL_ID_LEN: usize = 1023;
-
-fn invalid() -> Error {
-    Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing)
-}
 
 /// The attested credential data section of `authenticatorData` (AT flag).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,9 +77,9 @@ impl AuthenticatorData {
     /// no trailing bytes are accepted.
     ///
     /// # Errors
-    /// Every structural violation fails as [`ErrorKind::InvalidResponse`] in
-    /// [`Phase::Parsing`]; CBOR nesting beyond the limit fails as
-    /// [`ErrorKind::LimitExceeded`].
+    /// Every structural violation fails as [`canokey_protocol::ErrorKind::InvalidResponse`] in
+    /// [`canokey_protocol::Phase::Parsing`]; CBOR nesting beyond the limit fails as
+    /// [`canokey_protocol::ErrorKind::LimitExceeded`].
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
         if bytes.len() < MIN_LEN || bytes.len() > MAX_LEN {
             return Err(invalid());

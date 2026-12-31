@@ -205,7 +205,6 @@ fn cbor_value_accessors() {
 fn cbor_debug_redacts_byte_strings() {
     let debug = format!("{:?}", Value::Bytes(vec![0xde, 0xad]));
     assert_eq!(debug, "Bytes(<2 bytes>)");
-    assert!(!debug.contains("de"));
 }
 
 // -------------------------------------------------------------- status ----
@@ -224,10 +223,6 @@ fn status_code_table_boundaries() {
         CtapStatus::from_raw(0x7f).code(),
         Some(CtapErrorCode::Ctap1ErrOther)
     );
-    // Boundary constants and gaps are not valid codes.
-    assert_eq!(CtapStatus::from_raw(CtapErrorCode::SPEC_LAST).code(), None);
-    assert_eq!(CtapStatus::from_raw(0x41).code(), None);
-    assert_eq!(CtapStatus::from_raw(0x7e).code(), None);
     // Extension and vendor ranges keep their low nibble.
     assert_eq!(
         CtapStatus::from_raw(0xe0).code(),
@@ -250,13 +245,15 @@ fn status_code_table_boundaries() {
 #[test]
 fn status_code_round_trips_lossless() {
     for byte in 0u8..=0xff {
-        match CtapErrorCode::from_byte(byte) {
-            Some(code) => assert_eq!(code.byte(), byte),
-            None => assert!(matches!(
-                byte,
-                0x07..=0x09 | 0x0c..=0x10 | 0x13 | 0x16 | 0x1a..=0x20 | 0x29..=0x2a
-                    | 0x41..=0x7e | 0x80..=0xdf
-            )),
+        let unassigned = matches!(
+            byte,
+            0x07..=0x09 | 0x0c..=0x10 | 0x13 | 0x16 | 0x1a..=0x20 | 0x29..=0x2a
+                | 0x41..=0x7e | 0x80..=0xdf
+        );
+        let code = CtapErrorCode::from_byte(byte);
+        assert_eq!(code.is_none(), unassigned, "status {byte:#04x}");
+        if let Some(code) = code {
+            assert_eq!(code.byte(), byte);
         }
     }
 }
@@ -354,6 +351,8 @@ fn cose_private_sm2_labels_survive_without_exposing_secret_components() {
     encoded.extend([0x22; 32]);
     let map = cbor::parse(&encoded).unwrap();
     let key = CoseKey::from_value(&map).unwrap();
+    assert_eq!(key.algorithm(), None);
+    assert_eq!(key, CoseKey::Unknown(map));
     assert_eq!(cbor::encode(&key.to_value()).unwrap(), encoded);
     encoded[0] = 0xa6;
     encoded.extend([0x23, 0x58, 32]);
@@ -427,71 +426,54 @@ fn cose_rejects_private_key_labels_and_bad_shapes() {
         (Value::from_int(-2), Value::Bytes(vec![0x55; 32])),
     ]);
     assert!(CoseKey::from_value(&akp_private).is_err());
-    // Wrong curve, wrong key type, wrong coordinate width, missing kty/alg.
-    let wrong_crv = {
-        let mut map = p256_map(-7);
-        if let Value::Map(entries) = &mut map {
-            entries[2].1 = Value::from_int(2);
-        }
-        map
+    let Value::Map(fields) = p256_map(-7) else {
+        unreachable!()
     };
-    assert!(CoseKey::from_value(&wrong_crv).is_err());
-    let wrong_kty = {
-        let mut map = p256_map(-7);
-        if let Value::Map(entries) = &mut map {
-            entries[0].1 = Value::from_int(1);
-        }
-        map
-    };
-    assert!(CoseKey::from_value(&wrong_kty).is_err());
-    let short_x = {
-        let mut map = p256_map(-7);
-        if let Value::Map(entries) = &mut map {
-            entries[3].1 = Value::Bytes(vec![0x11; 31]);
-        }
-        map
-    };
-    assert!(CoseKey::from_value(&short_x).is_err());
-    let missing_alg = {
-        let mut map = p256_map(-7);
-        if let Value::Map(entries) = &mut map {
-            entries.remove(1);
-        }
-        map
-    };
-    assert!(CoseKey::from_value(&missing_alg).is_err());
-    // Not a map at all, and non-integer labels.
+    for (index, replacement) in [
+        (2, Value::from_int(2)), // wrong curve
+        (0, Value::from_int(1)), // wrong key type
+        (3, Value::Bytes(vec![0x11; 31])),
+        (0, Value::Text("EC2".into())),
+    ] {
+        let mut malformed = fields.clone();
+        malformed[index].1 = replacement;
+        assert!(CoseKey::from_value(&Value::Map(malformed)).is_err());
+    }
+    for missing in [0, 1] {
+        let mut malformed = fields.clone();
+        malformed.remove(missing);
+        assert!(CoseKey::from_value(&Value::Map(malformed)).is_err());
+    }
     assert!(CoseKey::from_value(&Value::Null).is_err());
-    let text_kty = {
-        let mut map = p256_map(-7);
-        if let Value::Map(entries) = &mut map {
-            entries[0].1 = Value::Text("EC2".into());
-        }
-        map
-    };
-    assert!(CoseKey::from_value(&text_kty).is_err());
 }
 
 #[test]
-fn cose_unknown_algorithm_is_preserved_raw() {
-    let map = Value::Map(vec![
-        (Value::from_int(1), Value::from_int(2)),
+fn unknown_algorithms_preserve_public_rsa_but_reject_secret_keys() {
+    let rsa = vec![
+        (Value::from_int(1), Value::from_int(3)),
         (Value::from_int(3), Value::from_int(-257)),
-        (Value::from_int(-1), Value::from_int(1)),
-        (Value::from_int(-2), Value::Bytes(vec![0x11; 32])),
-        (Value::from_int(-3), Value::Bytes(vec![0x22; 32])),
+        (Value::from_int(-1), Value::Bytes(vec![0xab; 256])),
+        (Value::from_int(-2), Value::Bytes(vec![1, 0, 1])),
+    ];
+    let public = Value::Map(rsa.clone());
+    assert_eq!(CoseKey::from_value(&public).unwrap().to_value(), public);
+    for label in [-3, -4, -9, -12] {
+        let mut private = rsa.clone();
+        private.push((Value::from_int(label), Value::Bytes(vec![1; 32])));
+        assert_eq!(
+            CoseKey::from_value(&Value::Map(private)).unwrap_err().kind,
+            ErrorKind::InvalidResponse
+        );
+    }
+    let symmetric = Value::Map(vec![
+        (Value::from_int(1), Value::from_int(4)),
+        (Value::from_int(3), Value::from_int(5)),
+        (Value::from_int(-1), Value::Bytes(vec![1; 32])),
     ]);
-    let key = CoseKey::from_value(&map).unwrap();
-    assert_eq!(key.algorithm(), None);
-    assert_eq!(key, CoseKey::Unknown(map.clone()));
-    assert_eq!(key.to_value(), map);
-    assert_eq!(CoseAlgorithm::from_id(-257), CoseAlgorithm::Unknown(-257));
-}
-
-// ------------------------------------------------------------ authdata ----
-
-fn es256_key_value() -> Value {
-    p256_map(-7)
+    assert_eq!(
+        CoseKey::from_value(&symmetric).unwrap_err().kind,
+        ErrorKind::InvalidResponse
+    );
 }
 
 /// Build a golden authenticatorData with AT|ED set.
@@ -503,7 +485,7 @@ fn golden_authdata(flags: u8) -> Vec<u8> {
         bytes.extend_from_slice(&[0xbb; 16]); // aaguid
         bytes.extend_from_slice(&4u16.to_be_bytes()); // credentialIdLength
         bytes.extend_from_slice(&[0x01, 0x02, 0x03, 0x04]); // credentialId
-        bytes.extend_from_slice(&cbor::encode(&es256_key_value()).unwrap());
+        bytes.extend_from_slice(&cbor::encode(&p256_map(-7)).unwrap());
     }
     if flags & AuthenticatorData::FLAG_ED != 0 {
         let extensions = Value::Map(vec![(Value::Text("hmac-secret".into()), Value::Bool(true))]);
@@ -581,7 +563,7 @@ fn authdata_rejects_bad_credential_id_lengths() {
         bytes.extend_from_slice(&0u32.to_be_bytes());
         bytes.extend_from_slice(&[0xbb; 16]);
         bytes.extend_from_slice(&id_len.to_be_bytes());
-        bytes.extend_from_slice(&cbor::encode(&es256_key_value()).unwrap());
+        bytes.extend_from_slice(&cbor::encode(&p256_map(-7)).unwrap());
         assert!(
             AuthenticatorData::parse(&bytes).is_err(),
             "id_len {id_len} must fail"
@@ -594,7 +576,7 @@ fn authdata_rejects_bad_credential_id_lengths() {
     bytes.extend_from_slice(&[0xbb; 16]);
     bytes.extend_from_slice(&1023u16.to_be_bytes());
     bytes.extend_from_slice(&[0xcc; 1023]);
-    bytes.extend_from_slice(&cbor::encode(&es256_key_value()).unwrap());
+    bytes.extend_from_slice(&cbor::encode(&p256_map(-7)).unwrap());
     assert!(AuthenticatorData::parse(&bytes).is_ok());
 }
 

@@ -1,92 +1,18 @@
-//! CTAP/FIDO2 client for CanoKey: the ISO 7816 transport envelope plus CTAP2 foundations.
+//! CTAP2 and legacy U2F over ISO 7816.
 //!
-//! Most applications should depend on the `canokey` facade, which re-exports this
-//! crate as `canokey::ctap` (the `clientpin` feature is opt-in there, default here).
+//! Use [`for_profile`] to apply WebAuthn and connection checks. Start with
+//! [`get_info`] to discover algorithms, extensions and reset transports.
+//! Use [`make_credential`] to register and [`get_assertion`] to authenticate.
+//! [`transceive`] provides raw CTAP messages. [`u2f`] requires older firmware.
 //!
-//! This crate implements the ISO 7816 envelope of the CTAP transport:
-//! SELECT of the FIDO2 application by DF name, CTAP command wrapping with
-//! `CLA 80 / INS 10`, 61xx response continuation via GET RESPONSE with class
-//! byte 80, and status-word classification. The caller supplies the complete
-//! CTAP message (first byte the CTAP command, for example 0x01 for
-//! authenticatorMakeCredential) and interprets the returned payload.
+//! The `clientpin` feature enables PIN protocols 1 and 2, credential management,
+//! authenticator configuration, large blobs and encrypted hmac-secret exchanges.
+//! It is enabled by default here and optional on the `canokey` facade.
+//! Supply fresh ephemeral scalars and protocol 2 IVs from your own CSPRNG.
 //!
-//! # CTAP2 layer
-//!
-//! On top of the envelope, this crate provides the dependency-free building
-//! blocks of a CTAP2 client: [`status`] types the CTAP status byte and
-//! classifies failures, [`cbor`] implements the strict canonical CBOR
-//! authenticators speak, [`cose`] parses and encodes COSE public keys, and
-//! [`authdata`] parses `authenticatorData`. Note the convention used
-//! throughout: for CTAP-level failures
+//! Typed operations report CTAP failures in
 //! [`Error::application_status`](canokey_protocol::Error::application_status)
-//! carries the raw CTAP status byte, while
-//! [`Error::status_word`](canokey_protocol::Error::status_word) is reserved
-//! for ISO 7816 status words.
-//!
-//! # ClientPIN
-//!
-//! With the default `clientpin` feature, `pin` implements the host side of
-//! authenticatorClientPIN (0x06) for pin/UV auth protocols 1 and 2: key
-//! agreement, PIN set/change, and pinUvAuthToken retrieval. All randomness
-//! (ephemeral scalars, V2 IVs) is caller-supplied.
-//!
-//! # Credential management
-//!
-//! Also behind `clientpin`, the `credmgmt` module implements
-//! authenticatorCredentialManagement (0x0A): storage counters, RP and
-//! credential enumeration with in-operation GetNext loops, credential
-//! deletion and user-information updates, all authenticated with a
-//! pinUvAuthToken from the `pin` module.
-//!
-//! # Large blobs
-//!
-//! Also behind `clientpin`, the `largeblob` module implements
-//! authenticatorLargeBlobs (0x0C): reading and replacing the authenticator's
-//! serialized large-blob array. The library owns the fragmentation; writes
-//! are authenticated with a pinUvAuthToken carrying the largeBlobWrite
-//! permission when the device has a PIN set.
-//!
-//! # Authenticator configuration
-//!
-//! Also behind `clientpin`, the `config` module implements
-//! authenticatorConfig (0x0D): toggleAlwaysUv, setMinPINLength and
-//! enableLongTouchForReset, authenticated with a pinUvAuthToken carrying the
-//! authenticatorConfig permission. These are persistent device configuration
-//! changes.
-//!
-//! # U2F / CTAP1
-//!
-//! [`u2f`] implements the legacy CTAP1 raw commands (REGISTER, AUTHENTICATE
-//! with its check-only variant, and VERSION) as plain CLA-00 APDUs on the
-//! selected FIDO2 applet, without a `clientpin` gate: no resident keys and
-//! no PIN. Firmware 4.0.x supports CTAP2 and returns `6D00` for U2F commands.
-//!
-//! # hmac-secret extension
-//!
-//! [`hmacsecret`] implements the platform side of the CTAP 2.x hmac-secret
-//! extension and the CanoKey-specific hmac-secret-mc makeCredential variant:
-//! the declaration flag on [`MakeCredentialParams`], and (with `clientpin`)
-//! the encrypted salt exchange through `HmacSecretInput`, built from a
-//! `pin` key-agreement session. The exchange needs key agreement only; it
-//! does not require a PIN to be set on the device.
-//!
-//! # Cargo features
-//!
-//! - `clientpin` (default): the `pin` module and its RustCrypto
-//!   dependencies (`p256`, `sha2`, `hmac`, `hkdf`, `aes`, `cbc`), all pure
-//!   Rust. With the feature disabled the envelope and the dependency-free
-//!   CTAP2 foundations remain available.
-//!
-//! # CTAP2 commands
-//!
-//! [`ctap2`] provides the typed command-level operations:
-//! [`ctap2::get_info`] (authenticatorGetInfo), [`ctap2::make_credential`],
-//! [`ctap2::get_assertion`] and [`ctap2::get_next_assertion`],
-//! [`ctap2::reset`] and [`ctap2::selection`]. Each operation sends the
-//! explicit SELECT followed by one wrapped CTAP message, classifies a
-//! non-success CTAP status byte into a typed error in the Command phase, and
-//! parses the response CBOR strictly. Use [`for_profile`] for connection-aware
-//! selection and WebAuthn availability checks.
+//! and ISO status words in [`Error::status_word`](canokey_protocol::Error::status_word).
 //!
 //! # Wire format
 //!
@@ -269,7 +195,7 @@ pub mod command {
 }
 
 /// Build a standalone CTAP or U2F operation after checking WebAuthn access.
-/// The new operation uses the profile's link and retains no profile reference.
+/// The operation is bound to the checked link and retains no profile reference.
 /// The factory must return a fresh unstarted operation with its own SELECT.
 ///
 /// ```
@@ -304,7 +230,7 @@ pub fn for_profile<T>(
             .capability(canokey_compat::Capability::TouchPolicy)
             .require()?;
     }
-    operation.with_medium(profile.medium())
+    operation.bind_medium(profile.medium())
 }
 
 // Only this wrapper selects. Inner machines start exactly once after success.
@@ -413,7 +339,7 @@ fn single<T: 'static>(
 
 fn checked_message(message: &[u8], options: OperationOptions) -> Result<(), Error> {
     if message.is_empty() {
-        return Err(Error::new(ErrorKind::InvalidArgument));
+        return Err(invalid_argument());
     }
     if message.len() > options.limits.max_input_bytes {
         return Err(Error::new(ErrorKind::LimitExceeded));
@@ -421,15 +347,20 @@ fn checked_message(message: &[u8], options: OperationOptions) -> Result<(), Erro
     Ok(())
 }
 
-fn parse_response(response: ResponseData) -> Result<CtapResponse, Error> {
+fn split_status(response: &ResponseData) -> Result<(CtapStatus, &[u8]), Error> {
     response.ensure_success(Phase::Command)?;
-    let (&status, payload) = response
-        .data
-        .as_bytes()
-        .split_first()
-        .ok_or_else(|| Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing))?;
+    let (&status, payload) = response.data.as_bytes().split_first().ok_or_else(invalid)?;
+    Ok((CtapStatus::from_raw(status), payload))
+}
+
+fn invalid_argument() -> Error {
+    Error::new(ErrorKind::InvalidArgument)
+}
+
+fn parse_response(response: ResponseData) -> Result<CtapResponse, Error> {
+    let (status, payload) = split_status(&response)?;
     Ok(CtapResponse {
-        status: CtapStatus::from_raw(status),
+        status,
         payload: SecretBytes::new(payload.to_vec()),
     })
 }

@@ -403,6 +403,14 @@ fn ctap_reset_is_limited_to_the_product_reset_transport() {
         reset("Canary", Unknown).unwrap_err().kind,
         ErrorKind::CapabilityUnknown
     );
+    assert_eq!(
+        reset("Canary", Usb)
+            .unwrap()
+            .with_medium(Nfc)
+            .unwrap_err()
+            .kind,
+        ErrorKind::InvalidArgument
+    );
     for (model, link, aid) in [
         ("Canary", Usb, ctap::FIDO2_USB_AID),
         ("Air", Nfc, ctap::FIDO2_AID),

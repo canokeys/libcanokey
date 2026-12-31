@@ -22,7 +22,7 @@
 //!
 //! - On 4.0.x, all U2F commands return 6D00
 //!   ([`ErrorKind::UnsupportedFeature`]). Use CTAP2 on that firmware.
-//! - On 3.1.x, when alwaysUv is enabled (see the `config` module, feature
+//! - On 3.1.x builds with U2F, when alwaysUv is enabled (see the `config` module, feature
 //!   `clientpin`), REGISTER and AUTHENTICATE are rejected with 6D00, which
 //!   the generic ISO status mapping classifies as
 //!   [`ErrorKind::UnsupportedFeature`]. VERSION still answers.
@@ -37,11 +37,11 @@
 //!
 //! U2F is the legacy protocol: no resident keys, no PIN, no CTAP2 CBOR.
 
-use crate::single as operation;
+use crate::{invalid, invalid_argument, single as operation};
 use canokey_protocol::operation::LogicalCommand;
-use canokey_protocol::{
-    ApduHeader, Error, ErrorKind, ExpectedLength, Operation, OperationOptions, Phase,
-};
+#[cfg(doc)]
+use canokey_protocol::ErrorKind;
+use canokey_protocol::{ApduHeader, Error, ExpectedLength, Operation, OperationOptions, Phase};
 
 /// U2F REGISTER instruction byte (0x01).
 const INS_REGISTER: u8 = 0x01;
@@ -74,13 +74,6 @@ const FIXED_REQUEST_LEN: usize = 64;
 /// must fit one short APDU (Lc at most 255, no chaining on CLA-00), and
 /// CanoKey handles are 70 bytes.
 pub const MAX_KEY_HANDLE_LEN: usize = 190;
-
-fn invalid() -> Error {
-    Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing)
-}
-fn invalid_argument() -> Error {
-    Error::new(ErrorKind::InvalidArgument)
-}
 
 /// Build one plain CLA-00 U2F logical command with no Le.
 ///
@@ -119,10 +112,9 @@ pub struct U2fAuthenticateRequest {
 
 /// The parsed U2F REGISTER response.
 ///
-/// `certificate` is the raw DER attestation certificate: it is length-framed
-/// only, not validated — certificate validity, identity, trust and
-/// attestation policy remain the caller's (see the workspace certificate
-/// rule). `signature` is the DER ECDSA signature over
+/// `certificate` contains the length-checked DER bytes. The caller verifies
+/// certificate validity, identity, trust and attestation policy.
+/// `signature` is the DER ECDSA signature over
 /// `0x00 || application || challenge || key_handle || user_public_key`.
 /// `raw` preserves the complete response data. Key handles, certificates and
 /// signatures are not secret; Debug is not redacted.

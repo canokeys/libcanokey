@@ -22,6 +22,7 @@
 //! and are **not** zeroized on drop; move secrets into
 //! [`canokey_protocol::SecretBytes`] as soon as they leave a message.
 
+use crate::invalid;
 use canokey_protocol::{Error, ErrorKind, Phase};
 use std::collections::HashSet;
 use std::fmt;
@@ -29,9 +30,6 @@ use std::fmt;
 /// Maximum nesting depth accepted by the parser (the CTAP limit is 64).
 pub const MAX_DEPTH: usize = 64;
 
-fn invalid() -> Error {
-    Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing)
-}
 fn limit() -> Error {
     Error::new(ErrorKind::LimitExceeded).at(Phase::Parsing)
 }

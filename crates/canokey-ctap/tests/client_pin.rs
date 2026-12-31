@@ -11,7 +11,7 @@ use canokey_ctap::{
 };
 use canokey_protocol::{ErrorKind, OperationOptions, Phase};
 use support::{
-    assert_command, begin, finish, hex, session, EPHEMERAL_SCALAR, IV_V2,
+    assert_command, begin, finish, finish_err, hex, session, EPHEMERAL_SCALAR, IV_V2,
     PEER_KEY_AGREEMENT_PAYLOAD, TOKEN_CT_V1, TOKEN_PLAINTEXT,
 };
 
@@ -120,10 +120,7 @@ fn get_key_agreement_rejects_malformed_peer_key() {
         )
         .unwrap();
         begin(&mut op);
-        let mut reply = vec![0x00];
-        reply.extend_from_slice(&hex(payload));
-        reply.extend_from_slice(&[0x90, 0x00]);
-        let error = op.advance(&reply).unwrap_err();
+        let error = finish_err(&mut op, &hex(payload));
         assert_eq!(error.kind, ErrorKind::InvalidResponse, "{name}");
         assert_eq!(error.phase, Phase::Parsing, "{name}");
     }
@@ -132,23 +129,27 @@ fn get_key_agreement_rejects_malformed_peer_key() {
 // ----------------------------------------------------------- get_pin_retries
 
 #[test]
-fn get_pin_retries_golden_and_parse() {
-    let mut op = get_pin_retries(PinUvAuthProtocol::V1, OperationOptions::default()).unwrap();
-    begin(&mut op);
-    assert_command(&op, &hex("06 a2 01 01 02 01"));
-    let retries = finish(&mut op, &hex("a2 03 08 04 f5"));
-    assert_eq!(retries.pin_retries, 8);
-    assert_eq!(retries.power_cycle_state, Some(true));
-}
-
-#[test]
-fn get_pin_retries_optional_power_cycle_state() {
-    let mut op = get_pin_retries(PinUvAuthProtocol::V2, OperationOptions::default()).unwrap();
-    begin(&mut op);
-    assert_command(&op, &hex("06 a2 01 02 02 01"));
-    let retries = finish(&mut op, &hex("a1 03 03"));
-    assert_eq!(retries.pin_retries, 3);
-    assert_eq!(retries.power_cycle_state, None);
+fn pin_retries_preserve_optional_power_cycle_state() {
+    for (protocol, command, reply, expected) in [
+        (
+            PinUvAuthProtocol::V1,
+            "06 a2 01 01 02 01",
+            "a2 03 08 04 f5",
+            (8, Some(true)),
+        ),
+        (
+            PinUvAuthProtocol::V2,
+            "06 a2 01 02 02 01",
+            "a1 03 03",
+            (3, None),
+        ),
+    ] {
+        let mut op = get_pin_retries(protocol, Default::default()).unwrap();
+        begin(&mut op);
+        assert_command(&op, &hex(command));
+        let r = finish(&mut op, &hex(reply));
+        assert_eq!((r.pin_retries, r.power_cycle_state), expected);
+    }
 }
 
 #[test]
@@ -282,37 +283,25 @@ fn get_pin_token_with_permissions_omits_rp_id() {
 }
 
 #[test]
-fn get_pin_token_undecryptable_token_is_invalid_response() {
-    // V1: 15 bytes is not a whole number of AES blocks.
-    let session_v1 = session(PinUvAuthProtocol::V1);
-    let mut op = get_pin_token(&session_v1, b"1234", None, OperationOptions::default()).unwrap();
-    begin(&mut op);
-    let mut payload = vec![0xa1, 0x02, 0x4f];
-    payload.extend_from_slice(&[0x00; 15]);
-    let mut reply = vec![0x00];
-    reply.extend_from_slice(&payload);
-    reply.extend_from_slice(&[0x90, 0x00]);
-    let error = op.advance(&reply).unwrap_err();
-    assert_eq!(error.kind, ErrorKind::InvalidResponse);
-    assert_eq!(error.phase, Phase::Parsing);
-
-    // V2: IV + 15 bytes is misaligned.
-    let session_v2 = session(PinUvAuthProtocol::V2);
-    let mut op = get_pin_token(
-        &session_v2,
-        b"1234",
-        Some(&IV_V2),
-        OperationOptions::default(),
-    )
-    .unwrap();
-    begin(&mut op);
-    let mut payload = vec![0xa1, 0x02, 0x58, 0x1f]; // 31 bytes: IV + 15
-    payload.extend_from_slice(&[0x00; 31]);
-    let mut reply = vec![0x00];
-    reply.extend_from_slice(&payload);
-    reply.extend_from_slice(&[0x90, 0x00]);
-    let error = op.advance(&reply).unwrap_err();
-    assert_eq!(error.kind, ErrorKind::InvalidResponse);
+fn get_pin_token_rejects_misaligned_ciphertext_after_the_optional_iv() {
+    for (protocol, iv, mut payload, size) in [
+        (PinUvAuthProtocol::V1, None, vec![0xa1, 0x02, 0x4f], 15),
+        (
+            PinUvAuthProtocol::V2,
+            Some(&IV_V2),
+            vec![0xa1, 0x02, 0x58, 0x1f],
+            31,
+        ),
+    ] {
+        let mut op = get_pin_token(&session(protocol), b"1234", iv, Default::default()).unwrap();
+        begin(&mut op);
+        payload.resize(payload.len() + size, 0);
+        let error = finish_err(&mut op, &payload);
+        assert_eq!(
+            (error.kind, error.phase),
+            (ErrorKind::InvalidResponse, Phase::Parsing)
+        );
+    }
 }
 
 // --------------------------------------------------------------- validation

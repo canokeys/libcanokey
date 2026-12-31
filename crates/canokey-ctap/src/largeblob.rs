@@ -1,69 +1,16 @@
-//! authenticatorLargeBlobs (0x0C): the serialized large-blob array.
+//! Read and replace the authenticator's serialized large-blob array.
 //!
-//! The large-blob array is one byte string of at most
-//! [`MAX_LARGE_BLOB_ARRAY_BYTES`] bytes on CanoKey (the getInfo
-//! `maxSerializedLargeBlobArray` value), stored on the device across power
-//! cycles. Reads need no authentication; writes are authenticated with a
-//! pinUvAuthToken carrying the largeBlobWrite permission
-//! ([`crate::pin::Permissions::LARGE_BLOB_WRITE`], 0x10) when the device has
-//! a PIN set. Obtain tokens with
-//! [`crate::pin::get_pin_token_with_permissions`].
-//!
-//! # Fragmentation
-//!
-//! The array is exchanged in fragments because a whole array does not fit in
-//! one message. The high-level [`read_array`] and [`write_array`] factories
-//! own the fragmentation: the caller drives one [`Operation`] and receives
-//! the whole array (or completes the whole write). [`read_chunk`] is the
-//! single-shot read for callers implementing their own resume logic.
-//!
-//! The host-side fragment size is the conservative
-//! [`DEFAULT_MAX_FRAGMENT_LENGTH`], clamped by the channel: reads never ask
-//! for more than fits one physical response under
-//! `options.exchange.max_response_bytes`, and writes never exceed
-//! `options.limits.max_input_bytes` per message. The firmware's own
-//! `MAX_FRAGMENT_LENGTH` (`MAX_CTAP_BUFSIZE - 64`) is platform-dependent but
-//! always covers 1024 on CanoKey; a `get` above it fails with
-//! CTAP1_ERR_INVALID_LENGTH (0x03).
-//!
-//! # Firmware semantics (verified against `ctap_large_blobs` and
-//! `parse_large_blobs`)
-//!
-//! - Reads: `offset` greater than the stored size is CTAP1_ERR_INVALID_
-//!   PARAMETER (0x02); reads clamp to the available bytes, and `offset` equal
-//!   to the size yields an empty substring. Sending pinUvAuthParam or
-//!   pinUvAuthProtocol with `get` is a parse error (0x02), so reads never
-//!   carry them.
-//! - Writes: fragments arrive at increasing offsets. The first fragment
-//!   (offset 0) must carry `length`, the total expected size; it is rejected
-//!   without it (0x02), below 17 (0x02), or above 4096 (0x18
-//!   LARGE_BLOB_STORAGE_FULL). A later fragment carrying `length`, or any
-//!   fragment at an offset other than the firmware-tracked next offset,
-//!   fails (0x02 and CTAP1_ERR_INVALID_SEQ 0x04 respectively). Each fragment
-//!   is committed to a temporary file; when the accumulated size reaches
-//!   `length` the firmware verifies the 16-byte truncated SHA-256 integrity
-//!   trailer (mismatch: 0x3D INTEGRITY_FAILURE) and atomically renames the
-//!   temporary file over the array.
-//! - Write authentication: `pinUvAuthParam = authenticate(protocol, M)` with
-//!   `M = 0xFF * 32 || h'0C00' || uint32LittleEndian(offset) ||
-//!   SHA-256(fragment)` — exactly 70 bytes, matching the firmware's `buf`
-//!   construction in `ctap_large_blobs`. Each fragment's MAC covers its own
-//!   offset and its own fragment hash. Current 4.0.x firmware requires
-//!   pinUvAuthParam when a PIN is set or alwaysUv is enabled. Missing
-//!   authentication then fails with 0x36 PUAT_REQUIRED.
-//!
-//! The serialized large-blob array the caller passes to [`write_array`] is
-//! `contents || LEFT(SHA-256(contents), 16)`: the final 16 bytes are the
-//! integrity trailer the firmware verifies at commit. This module transports
-//! the array verbatim; constructing or parsing its contents is the caller's.
-//!
-//! This module is available with the default `clientpin` feature, which
-//! provides [`PinToken`].
+//! [`read_array`] and [`write_array`] handle fragmentation within one
+//! operation. Use [`read_chunk`] for a single read at a known offset.
+//! The caller supplies and interprets the serialized contents, including
+//! the 16-byte integrity trailer. Reads require no authentication.
+//! See [`write_array`] for token requirements and commit behavior.
 
-use crate::cbor::{self, Value};
+use crate::cbor::{self, Value, Value::Unsigned};
 use crate::pin::PinToken;
-use crate::status::CtapStatus;
-use crate::{command, invalid, select_then, typed, PinUvAuthProtocol};
+use crate::{
+    command, invalid, invalid_argument, select_then, split_status, typed, PinUvAuthProtocol,
+};
 use canokey_protocol::operation::engine::{Action, Machine};
 use canokey_protocol::operation::{validate_command, ResponseData};
 use canokey_protocol::{Error, ErrorKind, Operation, OperationOptions, Phase};
@@ -87,9 +34,7 @@ const REQ_PIN_UV_AUTH_PROTOCOL: u64 = 0x06;
 /// Response key: config (bytes, the substring read).
 const RESP_CONFIG: i64 = 0x01;
 
-/// Maximum serialized large-blob array size on CanoKey: the getInfo
-/// `maxSerializedLargeBlobArray` value and the firmware's
-/// `LARGE_BLOB_SIZE_LIMIT`. Host-side bound for the whole array.
+/// Maximum serialized array size in bytes, including the integrity trailer.
 pub const MAX_LARGE_BLOB_ARRAY_BYTES: usize = 4096;
 
 /// Minimum serialized large-blob array size: one content byte plus the
@@ -97,11 +42,7 @@ pub const MAX_LARGE_BLOB_ARRAY_BYTES: usize = 4096;
 /// CTAP1_ERR_INVALID_PARAMETER (0x02); the factory rejects it before any I/O.
 pub const MIN_LARGE_BLOB_ARRAY_BYTES: usize = 17;
 
-/// Conservative host-side cap on one large-blob fragment. The firmware's
-/// `MAX_FRAGMENT_LENGTH` is `MAX_CTAP_BUFSIZE - 64` (platform-dependent);
-/// 1024 stays below it on CanoKey. Read fragments are further clamped to fit
-/// one physical response and write fragments to fit
-/// `options.limits.max_input_bytes`.
+/// Maximum fragment size before applying response and input budgets.
 pub const DEFAULT_MAX_FRAGMENT_LENGTH: usize = 1024;
 
 /// Generous response-side margin for a read fragment: SW (2), the CTAP
@@ -113,30 +54,12 @@ const READ_RESPONSE_OVERHEAD: usize = 16;
 /// and the pinUvAuthParam/pinUvAuthProtocol entries.
 const WRITE_MESSAGE_OVERHEAD: usize = 64;
 
-fn invalid_argument() -> Error {
-    Error::new(ErrorKind::InvalidArgument)
-}
-fn uint(value: u64) -> Value {
-    Value::Unsigned(value)
-}
-
-/// Split the reassembled CTAP response into its status byte and payload.
-fn split_status(response: &ResponseData) -> Result<(CtapStatus, &[u8]), Error> {
-    response.ensure_success(Phase::Command)?;
-    let (&status, payload) = response
-        .data
-        .as_bytes()
-        .split_first()
-        .ok_or_else(|| Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing))?;
-    Ok((CtapStatus::from_raw(status), payload))
-}
-
 /// Build a `get` message: `0x0C` followed by `{1: length, 3: offset}`.
 fn get_message(offset: u64, length: u64) -> Result<Vec<u8>, Error> {
     let mut message = vec![COMMAND_LARGE_BLOBS];
     message.extend_from_slice(&cbor::encode(&Value::Map(vec![
-        (uint(REQ_GET), uint(length)),
-        (uint(REQ_OFFSET), uint(offset)),
+        (Unsigned(REQ_GET), Unsigned(length)),
+        (Unsigned(REQ_OFFSET), Unsigned(offset)),
     ]))?);
     Ok(message)
 }
@@ -155,11 +78,11 @@ fn set_message(
     token: Option<(&PinToken, PinUvAuthProtocol)>,
 ) -> Result<Vec<u8>, Error> {
     let mut entries = vec![
-        (uint(REQ_SET), Value::Bytes(fragment.to_vec())),
-        (uint(REQ_OFFSET), uint(offset)),
+        (Unsigned(REQ_SET), Value::Bytes(fragment.to_vec())),
+        (Unsigned(REQ_OFFSET), Unsigned(offset)),
     ];
     if let Some(total) = total {
-        entries.push((uint(REQ_LENGTH), uint(total)));
+        entries.push((Unsigned(REQ_LENGTH), Unsigned(total)));
     }
     if let Some((token, protocol)) = token {
         let mut mac_input = vec![0xffu8; 32];
@@ -173,12 +96,12 @@ fn set_message(
         mac_input.extend_from_slice(&Sha256::digest(fragment));
         let auth = token.authenticate(protocol, &mac_input);
         entries.push((
-            uint(REQ_PIN_UV_AUTH_PARAM),
+            Unsigned(REQ_PIN_UV_AUTH_PARAM),
             Value::Bytes(auth.as_bytes().to_vec()),
         ));
         entries.push((
-            uint(REQ_PIN_UV_AUTH_PROTOCOL),
-            uint(u64::from(protocol.to_u8())),
+            Unsigned(REQ_PIN_UV_AUTH_PROTOCOL),
+            Unsigned(u64::from(protocol.to_u8())),
         ));
     }
     let mut message = vec![COMMAND_LARGE_BLOBS];
@@ -365,9 +288,7 @@ pub fn read_array(options: OperationOptions) -> Result<Operation<Vec<u8>>, Error
 ///
 /// # Errors
 /// A zero `length` or a `length` above [`DEFAULT_MAX_FRAGMENT_LENGTH`] fails
-/// as [`ErrorKind::InvalidArgument`] before any I/O (a larger request risks
-/// the firmware's platform-dependent `MAX_FRAGMENT_LENGTH`, which rejects it
-/// with 0x03 INVALID_LENGTH). Response failures follow [`read_array`].
+/// as [`ErrorKind::InvalidArgument`] before any I/O. Response failures follow [`read_array`].
 pub fn read_chunk(
     offset: u64,
     length: usize,
@@ -391,8 +312,7 @@ pub fn read_chunk(
 /// fragment (offset 0) with `length` = `data.len()`, and appends the rest in
 /// order inside a single operation. Each fragment's pinUvAuthParam covers its
 /// own offset and fragment hash: `authenticate(0xFF * 32 || h'0C00' ||
-/// uint32LittleEndian(offset) || SHA-256(fragment))`, matching the firmware's
-/// verification in `ctap_large_blobs`.
+/// uint32LittleEndian(offset) || SHA-256(fragment))`.
 ///
 /// `token` must carry the largeBlobWrite permission
 /// ([`crate::pin::Permissions::LARGE_BLOB_WRITE`]); obtain it with
@@ -401,12 +321,10 @@ pub fn read_chunk(
 /// an unauthenticated write fails with 0x36 PUAT_REQUIRED
 /// ([`ErrorKind::SecurityStatusNotSatisfied`]).
 ///
-/// **This replaces the stored large-blob array.** Until the accumulated size
-/// reaches `length` the firmware holds fragments in a temporary file; only
-/// the final fragment commits, after verifying the 16-byte integrity trailer
-/// (mismatch: 0x3D INTEGRITY_FAILURE). A wrong offset sequence fails with
-/// CTAP1_ERR_INVALID_SEQ (0x04). Cancel/drop mid-write leaves the previous
-/// array untouched and the temporary file pending.
+/// The card verifies the integrity trailer before committing the final
+/// fragment. A mismatch returns 0x3D INTEGRITY_FAILURE. Out-of-order writes
+/// fail with 0x04 INVALID_SEQ. After a lost final response, read the array
+/// to determine whether the card committed the write.
 ///
 /// # Errors
 /// A `data` length outside

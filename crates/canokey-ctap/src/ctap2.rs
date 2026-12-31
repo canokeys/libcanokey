@@ -19,8 +19,10 @@ use crate::cose::CoseAlgorithm;
 use crate::hmacsecret;
 #[cfg(feature = "clientpin")]
 use crate::hmacsecret::HmacSecretInput;
-use crate::{empty_payload, invalid, required, select_then, typed};
-use canokey_protocol::{Error, ErrorKind, Operation, OperationOptions, SecretBytes};
+use crate::{empty_payload, invalid, invalid_argument, required, select_then, typed};
+#[cfg(doc)]
+use canokey_protocol::ErrorKind;
+use canokey_protocol::{Error, Operation, OperationOptions, SecretBytes};
 
 const COMMAND_MAKE_CREDENTIAL: u8 = 0x01;
 const COMMAND_GET_ASSERTION: u8 = 0x02;
@@ -44,10 +46,6 @@ pub(crate) fn valid_rp_id(id: &str) -> bool {
 
 /// Maximum byte length of a user ID in makeCredential/getAssertion (CTAP2).
 pub const MAX_USER_ID_LEN: usize = 64;
-
-fn invalid_argument() -> Error {
-    Error::new(ErrorKind::InvalidArgument)
-}
 
 /// A pin/UV auth protocol version as advertised by authenticatorGetInfo.
 ///
@@ -430,7 +428,7 @@ pub struct MakeCredentialParams {
     /// any PIN or key agreement; the authenticator's confirmation is
     /// reported by [`MakeCredentialResponse::hmac_secret_supported`].
     pub hmac_secret: bool,
-    /// Optional CanoKey-specific hmac-secret-mc exchange input (extension
+    /// Optional hmac-secret-mc exchange input (extension
     /// `"hmac-secret-mc"` in key 6): performs the encrypted hmac-secret salt
     /// exchange inside makeCredential. Requires `hmac_secret` to be `true`
     /// (the firmware fails the request with CTAP2_ERR_MISSING_PARAMETER
@@ -658,7 +656,7 @@ fn uint_array(value: &Value) -> Result<Vec<u64>, Error> {
         .collect()
 }
 
-fn opt<T>(
+pub(crate) fn opt<T>(
     map: &Value,
     key: i64,
     parse: impl FnOnce(&Value) -> Result<T, Error>,

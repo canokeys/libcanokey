@@ -4,6 +4,9 @@
 //! ClientPIN vectors use the fixed scalars and IV below. Python
 //! `cryptography` and `hmac` provided independent reference values.
 
+// Each integration test binary uses a subset of these fixtures.
+#![allow(dead_code)]
+
 #[cfg(feature = "clientpin")]
 use canokey_ctap::{get_key_agreement, get_pin_token, PinSession, PinToken, PinUvAuthProtocol};
 #[cfg(feature = "clientpin")]
@@ -17,14 +20,12 @@ pub const SELECT: [u8; 13] = [
 
 /// Platform ephemeral scalar fixture (0x01..=0x20).
 #[cfg(feature = "clientpin")]
-#[allow(dead_code)]
 pub const EPHEMERAL_SCALAR: [u8; 32] = [
     0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10,
     0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f, 0x20,
 ];
 /// Caller-supplied IV fixture for protocol V2.
 #[cfg(feature = "clientpin")]
-#[allow(dead_code)]
 pub const IV_V2: [u8; 16] = [
     0x0f, 0x0e, 0x0d, 0x0c, 0x0b, 0x0a, 0x09, 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, 0x00,
 ];
@@ -44,7 +45,6 @@ pub const TOKEN_PLAINTEXT: [u8; 32] = [
 ];
 
 /// Decode a hex string, ignoring whitespace.
-#[allow(dead_code)]
 pub fn hex(s: &str) -> Vec<u8> {
     let clean: String = s.chars().filter(|c| !c.is_whitespace()).collect();
     (0..clean.len())
@@ -54,7 +54,6 @@ pub fn hex(s: &str) -> Vec<u8> {
 }
 
 /// Drive the mandatory SELECT and advance to the CTAP command.
-#[allow(dead_code)]
 pub fn begin<T>(op: &mut Operation<T>) {
     assert_eq!(op.start().unwrap(), Step::Exchange);
     assert_eq!(op.command().unwrap().as_bytes(), &SELECT);
@@ -62,7 +61,6 @@ pub fn begin<T>(op: &mut Operation<T>) {
 }
 
 /// Assert the wrapped command bytes: `80 10 00 00 <Lc> <message>`.
-#[allow(dead_code)]
 pub fn assert_command(op: &Operation<impl Sized>, message: &[u8]) {
     let mut expected = vec![0x80, 0x10, 0x00, 0x00, message.len() as u8];
     expected.extend_from_slice(message);
@@ -70,17 +68,16 @@ pub fn assert_command(op: &Operation<impl Sized>, message: &[u8]) {
     assert_eq!(op.command().unwrap().as_bytes(), &expected);
 }
 
+fn success(payload: &[u8]) -> Vec<u8> {
+    [&[0][..], payload, &[0x90, 0]].concat()
+}
+
 /// Advance with a successful CTAP response carrying `payload`.
-#[allow(dead_code)]
 pub fn advance_ok<T>(op: &mut Operation<T>, payload: &[u8]) -> Step {
-    let mut reply = vec![0x00];
-    reply.extend_from_slice(payload);
-    reply.extend_from_slice(&[0x90, 0x00]);
-    op.advance(&reply).unwrap()
+    op.advance(&success(payload)).unwrap()
 }
 
 /// Finish the operation with a successful CTAP response carrying `payload`.
-#[allow(dead_code)]
 pub fn finish<T>(op: &mut Operation<T>, payload: &[u8]) -> T {
     assert_eq!(advance_ok(op, payload), Step::Done);
     op.take_result().unwrap()
@@ -88,16 +85,11 @@ pub fn finish<T>(op: &mut Operation<T>, payload: &[u8]) -> T {
 
 /// Feed a successful CTAP response carrying `payload`, expecting a
 /// classified failure in the Parsing phase.
-#[allow(dead_code)]
 pub fn finish_err<T>(op: &mut Operation<T>, payload: &[u8]) -> Error {
-    let mut reply = vec![0x00];
-    reply.extend_from_slice(payload);
-    reply.extend_from_slice(&[0x90, 0x00]);
-    op.advance(&reply).unwrap_err()
+    op.advance(&success(payload)).unwrap_err()
 }
 
 /// Feed a complete CTAP reply, including its status byte, via ISO continuation.
-#[allow(dead_code)]
 pub fn feed_ctap_chunks<T>(op: &mut canokey_protocol::Operation<T>, reply: &[u8]) {
     let mut chunks = reply.chunks(256).peekable();
     while let Some(chunk) = chunks.next() {
@@ -115,7 +107,6 @@ pub fn feed_ctap_chunks<T>(op: &mut canokey_protocol::Operation<T>, reply: &[u8]
 
 /// Establish a pin/UV session for `protocol` against the fixture peer key.
 #[cfg(feature = "clientpin")]
-#[allow(dead_code)]
 pub fn session(protocol: PinUvAuthProtocol) -> PinSession {
     let mut op =
         get_key_agreement(protocol, &EPHEMERAL_SCALAR, OperationOptions::default()).unwrap();
@@ -126,7 +117,6 @@ pub fn session(protocol: PinUvAuthProtocol) -> PinSession {
 /// Mint the fixed V1 token (plaintext 0x10..=0x2F) through the clientPIN
 /// fixture transcript.
 #[cfg(feature = "clientpin")]
-#[allow(dead_code)]
 pub fn token_v1() -> PinToken {
     let session = session(PinUvAuthProtocol::V1);
     let mut op = get_pin_token(&session, b"1234", None, OperationOptions::default()).unwrap();
@@ -134,8 +124,7 @@ pub fn token_v1() -> PinToken {
     // A 32-byte byte string needs the one-byte-length head (0x58 0x20).
     let mut payload = vec![0xa1, 0x02, 0x58, 0x20];
     payload.extend_from_slice(&hex(TOKEN_CT_V1));
-    assert_eq!(advance_ok(&mut op, &payload), Step::Done);
-    let token = op.take_result().unwrap();
+    let token = finish(&mut op, &payload);
     assert_eq!(token.token().as_bytes(), &TOKEN_PLAINTEXT);
     token
 }

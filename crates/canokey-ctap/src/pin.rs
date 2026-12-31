@@ -25,17 +25,12 @@
 //! validation here rejects fewer than 4 code points, more than 63 UTF-8
 //! bytes, invalid UTF-8 and NUL anywhere before any I/O.
 //!
-//! # CanoKey firmware notes
-//!
-//! Both pin/UV auth protocols are supported. Legacy `getPinToken` (0x05)
-//! rejects permissions/rpId parameters, so [`get_pin_token`] sends neither;
-//! [`get_pin_token_with_permissions`] uses subcommand 0x09. An unknown
-//! clientPIN subcommand is a firmware quirk that returns empty success, so
-//! token responses always require the encrypted token field.
 
-use crate::cbor::{self, Value};
+use crate::cbor::{self, Value, Value::Unsigned};
 use crate::cose::{CoseAlgorithm, CoseKey};
-use crate::{empty_payload, invalid, required, select_then, typed, PinUvAuthProtocol};
+use crate::{
+    empty_payload, invalid, invalid_argument, required, select_then, typed, PinUvAuthProtocol,
+};
 use aes::Aes256;
 use canokey_protocol::{Error, ErrorKind, Operation, OperationOptions, SecretBytes};
 use cbc::cipher::block_padding::NoPadding;
@@ -72,9 +67,6 @@ const HKDF_INFO_AES: &[u8] = b"CTAP2 AES key";
 type Aes256CbcEnc = cbc::Encryptor<Aes256>;
 type Aes256CbcDec = cbc::Decryptor<Aes256>;
 
-fn invalid_argument() -> Error {
-    Error::new(ErrorKind::InvalidArgument)
-}
 fn invalid_pin() -> Error {
     Error::new(ErrorKind::InvalidPin)
 }
@@ -340,12 +332,8 @@ fn client_pin_message(entries: Vec<(Value, Value)>) -> Result<Vec<u8>, Error> {
     Ok(message)
 }
 
-fn uint(value: u64) -> Value {
-    Value::Unsigned(value)
-}
-
 fn protocol_entry(protocol: PinUvAuthProtocol) -> (Value, Value) {
-    (uint(1), uint(u64::from(protocol.to_u8())))
+    (Unsigned(1), Unsigned(u64::from(protocol.to_u8())))
 }
 
 /// Start key agreement: clientPIN subcommand 0x02 (getKeyAgreement).
@@ -394,7 +382,10 @@ pub fn get_key_agreement(
     };
     let message = client_pin_message(vec![
         protocol_entry(protocol),
-        (uint(2), uint(u64::from(SUBCOMMAND_GET_KEY_AGREEMENT))),
+        (
+            Unsigned(2),
+            Unsigned(u64::from(SUBCOMMAND_GET_KEY_AGREEMENT)),
+        ),
     ])?;
     select_then(&message, options, move |response| {
         typed(response, |bytes| {
@@ -439,7 +430,7 @@ pub fn get_pin_retries(
 ) -> Result<Operation<PinRetries>, Error> {
     let message = client_pin_message(vec![
         protocol_entry(protocol),
-        (uint(2), uint(u64::from(SUBCOMMAND_GET_PIN_RETRIES))),
+        (Unsigned(2), Unsigned(u64::from(SUBCOMMAND_GET_PIN_RETRIES))),
     ])?;
     select_then(&message, options, |response| {
         typed(response, |bytes| {
@@ -505,10 +496,10 @@ pub fn set_pin(
     );
     let message = client_pin_message(vec![
         protocol_entry(session.protocol),
-        (uint(2), uint(u64::from(SUBCOMMAND_SET_PIN))),
-        (uint(3), session.key_agreement.to_value()),
-        (uint(4), Value::Bytes(auth_param.as_bytes().to_vec())),
-        (uint(5), Value::Bytes(new_pin_enc)),
+        (Unsigned(2), Unsigned(u64::from(SUBCOMMAND_SET_PIN))),
+        (Unsigned(3), session.key_agreement.to_value()),
+        (Unsigned(4), Value::Bytes(auth_param.as_bytes().to_vec())),
+        (Unsigned(5), Value::Bytes(new_pin_enc)),
     ])?;
     select_then(&message, options, |response| typed(response, empty_payload))
 }
@@ -565,11 +556,11 @@ pub fn change_pin(
     );
     let message = client_pin_message(vec![
         protocol_entry(session.protocol),
-        (uint(2), uint(u64::from(SUBCOMMAND_CHANGE_PIN))),
-        (uint(3), session.key_agreement.to_value()),
-        (uint(4), Value::Bytes(auth_param.as_bytes().to_vec())),
-        (uint(5), Value::Bytes(new_pin_enc)),
-        (uint(6), Value::Bytes(pin_hash_enc)),
+        (Unsigned(2), Unsigned(u64::from(SUBCOMMAND_CHANGE_PIN))),
+        (Unsigned(3), session.key_agreement.to_value()),
+        (Unsigned(4), Value::Bytes(auth_param.as_bytes().to_vec())),
+        (Unsigned(5), Value::Bytes(new_pin_enc)),
+        (Unsigned(6), Value::Bytes(pin_hash_enc)),
     ])?;
     select_then(&message, options, |response| typed(response, empty_payload))
 }
@@ -582,9 +573,9 @@ fn pin_token_entries(
 ) -> Vec<(Value, Value)> {
     let mut entries = vec![
         protocol_entry(session.protocol),
-        (uint(2), uint(u64::from(subcommand))),
-        (uint(3), session.key_agreement.to_value()),
-        (uint(6), Value::Bytes(pin_hash_enc)),
+        (Unsigned(2), Unsigned(u64::from(subcommand))),
+        (Unsigned(3), session.key_agreement.to_value()),
+        (Unsigned(6), Value::Bytes(pin_hash_enc)),
     ];
     entries.extend(extra);
     entries
@@ -693,9 +684,9 @@ pub fn get_pin_token_with_permissions(
         &hash,
     )?;
     drop(hash);
-    let mut extra = vec![(uint(9), uint(u64::from(permissions.bits())))];
+    let mut extra = vec![(Unsigned(9), Unsigned(u64::from(permissions.bits())))];
     if let Some(rp_id) = rp_id {
-        extra.push((uint(10), Value::Text(rp_id.to_owned())));
+        extra.push((Unsigned(10), Value::Text(rp_id.to_owned())));
     }
     let message = client_pin_message(pin_token_entries(
         session,

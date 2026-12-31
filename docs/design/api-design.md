@@ -594,7 +594,8 @@ is lost, read the message again before deciding whether to retry.
 ### Selection and transport
 
 Use `ctap::for_profile(&profile, || ctap::get_info(Default::default()))?`
-to check WebAuthn access before construction and apply the profile's link.
+to check WebAuthn access before construction and bind the operation to the
+profile's link. A later attempt to change that link returns `InvalidArgument`.
 For standalone operations without a profile, call `.with_medium(link)?`
 before start. This applies to GetInfo, ClientPIN, Credential Management,
 Authenticator Config, large blobs, CTAP2 and U2F. All share one selection

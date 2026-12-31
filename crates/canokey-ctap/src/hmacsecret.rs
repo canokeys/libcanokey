@@ -1,11 +1,11 @@
-//! The hmac-secret extension (CTAP 2.x) and the CanoKey hmac-secret-mc variant.
+//! The hmac-secret extension (CTAP 2.x) and the hmac-secret-mc variant.
 //!
 //! The plain hmac-secret *declaration* in makeCredential (`"hmac-secret":
 //! true`, a boolean both ways) is dependency-free and lives in [`ctap2`]; see
 //! [`MakeCredentialParams::hmac_secret`] and
 //! [`MakeCredentialResponse::hmac_secret_supported`]. This module implements
 //! the encrypted salt *exchange* used by getAssertion (`"hmac-secret"`) and by
-//! the CanoKey-specific makeCredential variant (`"hmac-secret-mc"`).
+//! the makeCredential variant (`"hmac-secret-mc"`).
 //!
 //! # Wire format
 //!
@@ -40,7 +40,7 @@
 //!   option with CTAP2_ERR_UNSUPPORTED_OPTION.
 //! - An authenticator that accepted the exchange but omits the extension
 //!   output from authData violates the protocol; the parsers surface this as
-//!   [`ErrorKind::InvalidResponse`] rather than a silent `None`.
+//!   [`canokey_protocol::ErrorKind::InvalidResponse`] rather than a silent `None`.
 //!
 //! # Secrets
 //!
@@ -62,18 +62,12 @@ use crate::ctap2;
 use crate::pin::{self, PinSession};
 #[cfg(feature = "clientpin")]
 use crate::PinUvAuthProtocol;
-use canokey_protocol::{Error, ErrorKind, Phase, SecretBytes};
+use crate::{invalid, invalid_argument};
+use canokey_protocol::{Error, SecretBytes};
 use std::fmt;
 
 /// The length of one hmac-secret salt (CTAP2); one or two salts are sent.
 pub const SALT_LEN: usize = 32;
-
-fn invalid() -> Error {
-    Error::new(ErrorKind::InvalidResponse).at(Phase::Parsing)
-}
-fn invalid_argument() -> Error {
-    Error::new(ErrorKind::InvalidArgument)
-}
 
 /// The salts for one hmac-secret exchange: one 32-byte salt or two
 /// concatenated 32-byte salts. Redacted in Debug and zeroized on drop.
@@ -84,7 +78,7 @@ impl HmacSecretSalts {
     /// bytes (two salts).
     ///
     /// # Errors
-    /// Any other length fails as [`ErrorKind::InvalidArgument`] before any
+    /// Any other length fails as [`canokey_protocol::ErrorKind::InvalidArgument`] before any
     /// I/O.
     pub fn new(salts: &[u8]) -> Result<Self, Error> {
         if salts.len() != SALT_LEN && salts.len() != 2 * SALT_LEN {
@@ -159,7 +153,7 @@ impl HmacSecretInput {
     ///
     /// # Errors
     /// A missing IV under V2 or a present IV under V1 fails as
-    /// [`ErrorKind::InvalidArgument`] before any I/O.
+    /// [`canokey_protocol::ErrorKind::InvalidArgument`] before any I/O.
     pub fn new(
         session: &PinSession,
         salts: HmacSecretSalts,
@@ -201,7 +195,7 @@ impl HmacSecretInput {
     /// Decrypt the authenticator's extension output with the session's
     /// shared secret. The plaintext must be exactly 32 bytes (one salt) or
     /// 64 bytes (two salts); any other framing or length is
-    /// [`ErrorKind::InvalidResponse`].
+    /// [`canokey_protocol::ErrorKind::InvalidResponse`].
     fn decrypt_output(&self, ciphertext: &[u8]) -> Result<SecretBytes, Error> {
         let plaintext = pin::decrypt(self.protocol, self.shared_secret.as_bytes(), ciphertext)?;
         let len = plaintext.as_bytes().len();
@@ -230,7 +224,7 @@ impl fmt::Debug for HmacSecretInput {
 ///
 /// When the exchange was requested (`input` is `Some`), a missing ED
 /// section, a missing key, a non-byte-string value, or a decryption/length
-/// failure is [`ErrorKind::InvalidResponse`]: an authenticator that accepted
+/// failure is [`canokey_protocol::ErrorKind::InvalidResponse`]: an authenticator that accepted
 /// the extension must not silently drop the output. When no exchange was
 /// requested the key is left untouched in
 /// [`AuthenticatorData::extensions`].
